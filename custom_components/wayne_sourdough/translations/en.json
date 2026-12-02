@@ -1,0 +1,58 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Set up Wayne",
+        "description": "Choose a time for Wayne's daily feed. You can connect a temperature sensor and phone any time.",
+        "data": {
+          "daily_feed_time": "Daily feed time",
+          "temperature_sensor": "Pantry temperature sensor",
+          "min_temperature": "Lower pantry target",
+          "max_temperature": "Upper pantry target",
+          "phone": "Companion app phone"
+        }
+      }
+    },
+    "error": {
+      "invalid_range": "Enter a maximum temperature higher than the minimum.",
+      "invalid_sensor": "Choose the temperature sensor beside the jar.",
+      "invalid_time": "Enter a valid local time."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Wayne's settings",
+        "description": "A feeding logged on the same day skips the reminder. The feed time uses Home Assistant's timezone.",
+        "data": {
+          "daily_feed_time": "Daily feed time",
+          "temperature_sensor": "Pantry temperature sensor",
+          "min_temperature": "Lower pantry target",
+          "max_temperature": "Upper pantry target",
+          "phone": "Companion app phone"
+        }
+      }
+    },
+    "error": {
+      "invalid_range": "Enter a maximum temperature higher than the minimum.",
+      "invalid_sensor": "Choose the temperature sensor beside the jar.",
+      "invalid_time": "Enter a valid local time."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "status": {
+        "name": "Status",
+        "state": {
+          "happy": "Happy",
+          "neutral": "Neutral",
+          "angry": "Needs attention"
+        }
+      },
+      "pantry_temperature": {"name": "Pantry temperature"}
+    },
+    "button": {
+      "log_feeding": {"name": "Log feeding"}
+    }
+  }
+}

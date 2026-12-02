@@ -1,0 +1,8 @@
+{
+  "type": "custom:wayne-sourdough-card",
+  "mode": "compact",
+  "entity": "sensor.wayne_status",
+  "temperature_entity": "sensor.wayne_pantry_temperature",
+  "dashboard_path": "/wayne-sourdough/monitor",
+  "grid_options": {"columns": 6, "rows": "auto"}
+}

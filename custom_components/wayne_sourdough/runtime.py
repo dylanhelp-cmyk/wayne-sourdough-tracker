@@ -1,0 +1,331 @@
+"""Track Wayne's feeding schedule and pantry conditions."""
+
+import logging
+from asyncio import Lock, timeout
+from collections.abc import Callable
+from datetime import datetime, time, timedelta
+from typing import Any
+
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import ATTR_UNIT_OF_MEASUREMENT
+from homeassistant.core import Event, HomeAssistant, State, callback
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.event import (
+    async_track_state_change_event,
+    async_track_time_change,
+)
+from homeassistant.helpers.storage import Store
+from homeassistant.util import dt as dt_util
+
+from .const import (
+    CONF_DAILY_FEED_TIME,
+    CONF_MAX_TEMPERATURE,
+    CONF_MIN_TEMPERATURE,
+    CONF_PHONE,
+    CONF_TEMPERATURE_SENSOR,
+    DASHBOARD_PATH,
+    DEFAULT_DAILY_FEED_TIME,
+    DEFAULT_MAX_TEMPERATURE,
+    DEFAULT_MIN_TEMPERATURE,
+    DOMAIN,
+)
+from .model import FeedingSchedule, celsius, feeding_schedule, temperature_side
+
+_LOGGER = logging.getLogger(__name__)
+_WARNING_AFTER = timedelta(hours=1)
+_RETRY_AFTER = timedelta(minutes=5)
+_MAX_FEEDS = 1024
+_MAX_WARNINGS = 100
+
+
+class WayneTracker:
+    """Keep disk changes, state transitions, and notifications serialized."""
+
+    def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
+        """Initialize tracker state."""
+        self.hass = hass
+        self._store: Store[dict[str, Any]] = Store(
+            hass, 1, f"{DOMAIN}.{entry.entry_id}", atomic_writes=True
+        )
+        self._saved: dict[str, Any] = {}
+        self._lock = Lock()
+        self._watchers: set[Callable[[], None]] = set()
+        self._untrack_sensor: Callable[[], None] | None = None
+        self._untrack_clock: Callable[[], None] | None = None
+        self._untrack_feed_time: Callable[[], None] | None = None
+        self._closed = False
+        self._monitor: tuple[str | None, float, float] = (
+            None,
+            DEFAULT_MIN_TEMPERATURE,
+            DEFAULT_MAX_TEMPERATURE,
+        )
+        self._feed_time = time.fromisoformat(DEFAULT_DAILY_FEED_TIME)
+        self._phone = ""
+        self._outside_since: datetime | None = None
+        self._retry_at: dict[str, datetime] = {}
+        self.temperature: float | None = None
+        self.temperature_state = "unassigned"
+        self.mood = "neutral"
+        self.status: dict[str, Any] = {}
+
+    async def async_start(self, entry: ConfigEntry) -> None:
+        """Load saved history and start listening for readings and time changes."""
+        saved = await self._store.async_load()
+        if saved is None:
+            await self._async_save(
+                started=dt_util.utcnow().isoformat(),
+                feeds=[],
+                warnings=[],
+                active_warning=None,
+                reminder_day=None,
+            )
+        else:
+            self._saved = saved
+        await self.async_configure(self.hass, entry)
+        self._untrack_clock = async_track_time_change(
+            self.hass, self._async_tick, second=0
+        )
+
+    async def async_configure(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
+        """Apply options without restarting the pantry monitoring timer."""
+        options = entry.options or entry.data
+        feed_time = time.fromisoformat(
+            options.get(CONF_DAILY_FEED_TIME, DEFAULT_DAILY_FEED_TIME)
+        )
+        sensor = options.get(CONF_TEMPERATURE_SENSOR)
+        monitor = (
+            sensor,
+            options.get(CONF_MIN_TEMPERATURE, DEFAULT_MIN_TEMPERATURE),
+            options.get(CONF_MAX_TEMPERATURE, DEFAULT_MAX_TEMPERATURE),
+        )
+        async with self._lock:
+            if self._closed:
+                return
+            phone = options.get(CONF_PHONE, "")
+            if self._phone != phone:
+                self._retry_at.clear()
+            self._phone = phone
+            if self._untrack_feed_time:
+                self._untrack_feed_time()
+                self._untrack_feed_time = None
+            self._feed_time = feed_time
+            if feed_time.second:
+                self._untrack_feed_time = async_track_time_change(
+                    hass,
+                    self._async_tick,
+                    hour=feed_time.hour,
+                    minute=feed_time.minute,
+                    second=feed_time.second,
+                )
+            now = dt_util.utcnow()
+            if monitor != self._monitor or self._untrack_clock is None:
+                if self._untrack_sensor:
+                    self._untrack_sensor()
+                    self._untrack_sensor = None
+                self._monitor = monitor
+                self._outside_since = None
+                self.temperature_state = "unavailable" if sensor else "unassigned"
+                if sensor:
+                    self._untrack_sensor = async_track_state_change_event(
+                        hass, [sensor], self._async_temperature_changed
+                    )
+                await self._async_read_temperature(
+                    hass.states.get(sensor) if sensor else None, now
+                )
+            await self._async_update(now)
+
+    @callback
+    def async_stop(self) -> None:
+        """Stop timers and listeners before unloading."""
+        self._closed = True
+        for listener in (
+            self._untrack_clock,
+            self._untrack_feed_time,
+            self._untrack_sensor,
+        ):
+            if listener:
+                listener()
+
+    @callback
+    def async_subscribe(self, listener: Callable[[], None]) -> Callable[[], None]:
+        """Push updates to the entities."""
+        self._watchers.add(listener)
+        return lambda: self._watchers.discard(listener)
+
+    async def async_log_feed(self) -> None:
+        """Save a new feeding before acknowledging the button press."""
+        async with self._lock:
+            if self._closed:
+                raise HomeAssistantError("Wayne is reloading. Try again in a moment.")
+            now = dt_util.utcnow()
+            feeds = self._saved["feeds"]
+            if feeds and now - datetime.fromisoformat(feeds[-1]) < timedelta(
+                seconds=15
+            ):
+                return
+            await self._async_save(feeds=[*feeds, now.isoformat()][-_MAX_FEEDS:])
+            self._publish(now)
+
+    async def _async_save(self, **changes: Any) -> None:
+        data = {**self._saved, **changes}
+        await self._store.async_save(data)
+        self._saved = data
+
+    async def _async_tick(self, _now: datetime) -> None:
+        async with self._lock:
+            if not self._closed:
+                await self._async_update(dt_util.utcnow())
+
+    async def _async_temperature_changed(self, event: Event) -> None:
+        async with self._lock:
+            if self._closed or event.data["entity_id"] != self._monitor[0]:
+                return
+            await self._async_read_temperature(
+                event.data["new_state"], event.time_fired
+            )
+            await self._async_update(dt_util.utcnow())
+
+    async def _async_read_temperature(self, state: State | None, now: datetime) -> None:
+        sensor, minimum, maximum = self._monitor
+        reading = (
+            celsius(state.state, state.attributes.get(ATTR_UNIT_OF_MEASUREMENT))
+            if state
+            else None
+        )
+        self.temperature = reading
+        if reading is None:
+            self.temperature_state = "unavailable" if sensor else "unassigned"
+            self._outside_since = None
+        else:
+            side = temperature_side(reading, minimum, maximum)
+            if self.temperature_state != side:
+                self._outside_since = now if side in ("cool", "warm") else None
+            self.temperature_state = side
+
+        if active := self._saved["active_warning"]:
+            new_measurement = (
+                reading is not None and self.temperature_state != active["side"]
+            )
+            if new_measurement or active["monitor"] != list(self._monitor):
+                await self._async_save(active_warning=None)
+                self._retry_at.pop("temperature", None)
+
+    def _schedule(self, now: datetime) -> FeedingSchedule:
+        feeds = self._saved["feeds"]
+        return feeding_schedule(
+            now,
+            self._feed_time,
+            datetime.fromisoformat(self._saved["started"]),
+            datetime.fromisoformat(feeds[-1]) if feeds else None,
+            dt_util.DEFAULT_TIME_ZONE,
+        )
+
+    async def _async_update(self, now: datetime) -> None:
+        active = self._saved["active_warning"]
+        if (
+            not active
+            and self.temperature is not None
+            and self._outside_since
+            and now - self._outside_since >= _WARNING_AFTER
+        ):
+            warning = {
+                "time": now.isoformat(),
+                "side": self.temperature_state,
+                "celsius": round(self.temperature, 1),
+            }
+            active = {**warning, "monitor": list(self._monitor), "notified": False}
+            await self._async_save(
+                active_warning=active,
+                warnings=[*self._saved["warnings"], warning][-_MAX_WARNINGS:],
+            )
+        self._publish(now)
+
+        today = dt_util.as_local(now).date().isoformat()
+        if (
+            self._schedule(now).remind_today
+            and self._saved["reminder_day"] != today
+            and await self._async_notify(
+                "feeding",
+                now,
+                "Time to feed Wayne",
+                "Tap to check on Wayne and log his feed.",
+            )
+        ):
+            await self._async_save(reminder_day=today)
+        if active and not active["notified"] and self._temperature_warning:
+            label = "too warm" if active["side"] == "warm" else "too cool"
+            if await self._async_notify(
+                "temperature",
+                now,
+                f"Wayne’s pantry is {label}",
+                f"The pantry was outside the target range for an hour ({active['celsius']:g} °C).",
+            ):
+                await self._async_save(active_warning={**active, "notified": True})
+
+    @property
+    def _temperature_warning(self) -> bool:
+        return bool(
+            self._saved["active_warning"] and self.temperature_state in ("cool", "warm")
+        )
+
+    @property
+    def _phone_ready(self) -> bool:
+        return bool(
+            self._phone and self.hass.services.has_service("notify", self._phone)
+        )
+
+    async def _async_notify(
+        self, kind: str, now: datetime, title: str, message: str
+    ) -> bool:
+        if not self._phone_ready or now < self._retry_at.get(kind, now):
+            return False
+        self._retry_at[kind] = now + _RETRY_AFTER
+        try:
+            async with timeout(15):
+                await self.hass.services.async_call(
+                    "notify",
+                    self._phone,
+                    {
+                        "title": title,
+                        "message": message,
+                        "data": {
+                            "url": DASHBOARD_PATH,
+                            "clickAction": DASHBOARD_PATH,
+                            "tag": f"{DOMAIN}_{kind}",
+                        },
+                    },
+                    blocking=True,
+                )
+        except (HomeAssistantError, TimeoutError):
+            _LOGGER.warning(
+                "Could not send Wayne's %s notification", kind, exc_info=True
+            )
+            return False
+        self._retry_at.pop(kind, None)
+        return True
+
+    @callback
+    def _publish(self, now: datetime) -> None:
+        schedule = self._schedule(now)
+        feeds = self._saved["feeds"]
+        alarming = self._temperature_warning
+        if schedule.state == "overdue" or alarming:
+            self.mood = "angry"
+        elif schedule.state == "on_track" and self.temperature_state == "in_range":
+            self.mood = "happy"
+        else:
+            self.mood = "neutral"
+        self.status = {
+            "feeding": schedule.state,
+            "temperature": self.temperature_state,
+            "temperature_warning": alarming,
+            "minimum_celsius": self._monitor[1],
+            "maximum_celsius": self._monitor[2],
+            "last_feed": feeds[-1] if feeds else None,
+            "next_feed": schedule.next_feed.isoformat(),
+            "recent_feedings": list(reversed(feeds[-20:])),
+            "recent_warnings": list(reversed(self._saved["warnings"][-10:])),
+            "notifications": "ready" if self._phone_ready else "pending",
+        }
+        for listener in self._watchers:
+            listener()

@@ -1,0 +1,13 @@
+{
+  "domain": "wayne_sourdough",
+  "name": "Wayne Sourdough Tracker",
+  "codeowners": ["@dylanhelp-cmyk"],
+  "config_flow": true,
+  "dependencies": ["http"],
+  "documentation": "https://github.com/dylanhelp-cmyk/wayne-sourdough-tracker",
+  "integration_type": "service",
+  "iot_class": "local_push",
+  "issue_tracker": "https://github.com/dylanhelp-cmyk/wayne-sourdough-tracker/issues",
+  "single_config_entry": true,
+  "version": "0.1.0"
+}

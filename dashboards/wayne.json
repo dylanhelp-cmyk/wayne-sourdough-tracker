@@ -1,0 +1,40 @@
+{
+  "views": [
+    {
+      "title": "Wayne",
+      "path": "monitor",
+      "icon": "mdi:bread-slice-outline",
+      "type": "sections",
+      "max_columns": 2,
+      "sections": [
+        {
+          "type": "grid",
+          "cards": [
+            {
+              "type": "custom:wayne-sourdough-card",
+              "mode": "monitor",
+              "entity": "sensor.wayne_status",
+              "temperature_entity": "sensor.wayne_pantry_temperature",
+              "feed_button": "button.wayne_log_feeding",
+              "grid_options": {"columns": 12, "rows": "auto"}
+            }
+          ]
+        },
+        {
+          "type": "grid",
+          "cards": [
+            {
+              "type": "history-graph",
+              "title": "Pantry temperature · 48 hours",
+              "hours_to_show": 48,
+              "entities": [
+                {"entity": "sensor.wayne_pantry_temperature", "name": "Pantry"}
+              ],
+              "grid_options": {"columns": 12, "rows": "auto"}
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
