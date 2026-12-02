@@ -25,6 +25,6 @@ Run the integration tests on Linux with Python 3.14 and the matching Home Assist
 
 ```text
 python -m pip install pytest-homeassistant==2026.11.3
-python -m pytest
+python -c "import homeassistant, pytest; raise SystemExit(pytest.main())"
 node --check custom_components/wayne_sourdough/frontend/wayne-card.js
 ```
