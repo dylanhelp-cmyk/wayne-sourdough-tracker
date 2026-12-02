@@ -2,7 +2,6 @@
 
 from datetime import UTC, datetime, timedelta
 
-import pytest
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.data_entry_flow import FlowResultType
@@ -11,8 +10,6 @@ from homeassistant.util import dt as dt_util
 from pytest_homeassistant.common import async_fire_time_changed, async_mock_service
 
 from custom_components.wayne_sourdough.const import DASHBOARD_PATH, DOMAIN
-
-pytestmark = pytest.mark.asyncio
 
 _PHONE = "mobile_app_wayne_test_phone"
 _PANTRY = "sensor.wayne_test_pantry"
