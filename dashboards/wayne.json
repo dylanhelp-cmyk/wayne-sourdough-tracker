@@ -24,12 +24,11 @@
           "type": "grid",
           "cards": [
             {
-              "type": "history-graph",
+              "type": "custom:wayne-temperature-graph",
               "title": "Pantry temperature · 48 hours",
               "hours_to_show": 48,
-              "entities": [
-                {"entity": "sensor.wayne_pantry_temperature", "name": "Pantry"}
-              ],
+              "entity": "sensor.wayne_pantry_temperature",
+              "status_entity": "sensor.wayne_status",
               "grid_options": {"columns": 12, "rows": "auto"}
             }
           ]

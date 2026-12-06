@@ -1,6 +1,6 @@
 # Wayne Sourdough Tracker
 
-Wayne is a Home Assistant integration for a pantry sourdough starter. Log a feeding with one tap, track the pantry temperature, and get Companion app notifications that open Wayne's dashboard. Wayne's expression reflects feeding and temperature conditions.
+Wayne is a Home Assistant integration for a pantry sourdough starter. Log a feeding with one tap, track the pantry temperature, and get Companion app notifications that open Wayne's dashboard. Wayne's expression reflects feeding and temperature conditions. The temperature graph shows the current ideal range across the history window.
 
 ## Install
 

@@ -1,4 +1,5 @@
 import { renderTools, toolsStyles } from "./wayne-tools.js?v=0.2.0";
+import "./wayne-temperature-graph.js?v=0.2.1";
 
 const cardType = "wayne-sourdough-card";
 const defaults = {
