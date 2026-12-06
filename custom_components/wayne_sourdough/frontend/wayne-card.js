@@ -1,5 +1,6 @@
-import { renderTools, toolsStyles } from "./wayne-tools.js?v=0.2.0";
-import "./wayne-temperature-graph.js?v=0.2.1";
+import { dashboardMarkup, dashboardStyles } from "./wayne-dashboard.js?v=0.3.0";
+import { renderTools, toolsStyles } from "./wayne-tools.js?v=0.3.0";
+import "./wayne-temperature-graph.js?v=0.3.0";
 
 const cardType = "wayne-sourdough-card";
 const defaults = {
@@ -69,7 +70,6 @@ const styles = `
   .compact-details dd { font-size: 0.87rem; }
   .mode-pill { font-size: 0.78rem; font-weight: 650; }
   .mode-switch { margin: 0 0 0.85rem; }
-  .body { padding: 1rem; }
   dl {
     display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.2rem), 1fr));
     gap: 0.6rem; margin: 0 0 0.9rem;
@@ -84,8 +84,6 @@ const styles = `
   button:disabled { opacity: 0.55; cursor: default; }
   button:focus-visible { outline: 3px solid var(--primary-color); outline-offset: 3px; }
   .secondary { margin: 0.65rem 0 0; color: var(--secondary-text-color); font-size: 0.85rem; }
-  details { margin-top: 0.8rem; border-top: 1px solid var(--divider-color); }
-  summary { cursor: pointer; min-height: 2.6rem; line-height: 2.6rem; font-weight: 650; }
   h3 { font-size: 0.9rem; margin: 0.6rem 0 0.25rem; }
   ul { margin: 0; padding: 0 0 0 1.2rem; }
   li { padding: 0.17rem 0; }
@@ -110,31 +108,6 @@ const compact = `
   </a>
 `;
 
-const monitor = `
-  <div class="hero">${hero}</div>
-  <div class="body">
-    <dl>
-      <div><dt>Last fed</dt><dd class="last-feed"></dd></div>
-      <div><dt class="feed-label">Next scheduled feed</dt><dd class="next-feed"></dd></div>
-      <div><dt>Pantry target</dt><dd class="range"></dd></div>
-    </dl>
-    <div class="mode-switch" role="group" aria-label="Wayne’s storage">
-      <button type="button" data-mode="pantry" aria-pressed="false">Pantry</button>
-      <button type="button" data-mode="fridge" aria-pressed="false">Fridge</button>
-    </div>
-    <button class="quick-feed" type="button">I fed Wayne</button>
-    <p class="secondary feedback" role="status" hidden></p>
-    <p class="secondary notifications" hidden>Phone notifications awaiting setup</p>
-    <p class="secondary tools-feedback" role="status">Loading Wayne’s tools…</p>
-    <div class="care-tools"></div>
-    <details>
-      <summary>Feeding and temperature log</summary>
-      <h3>Recent feedings</h3><ul class="feed-list"></ul>
-      <h3>Recent temperature warnings</h3><ul class="warning-list"></ul>
-    </details>
-  </div>
-`;
-
 function dateLabel(value, hass) {
   if (!value) return "—";
   return new Intl.DateTimeFormat(hass.locale?.language, {
@@ -156,6 +129,11 @@ class WayneCard extends HTMLElement {
     this._toolsRequest = 0;
   }
 
+  connectedCallback() {
+    if (!this._toolsData) this._toolsKey = undefined;
+    this._render();
+  }
+
   setConfig(config) {
     this._config = { ...defaults, ...config };
     if (!["compact", "monitor"].includes(this._config.mode)) {
@@ -163,14 +141,18 @@ class WayneCard extends HTMLElement {
     }
     this._compact = this._config.mode === "compact";
     this.shadowRoot.innerHTML = `
-      <style>${styles}${toolsStyles}</style>
-      <ha-card>${this._compact ? compact : monitor}</ha-card>
+      <style>${styles}${this._compact ? "" : dashboardStyles + toolsStyles}</style>
+      ${this._compact ? `<ha-card>${compact}</ha-card>` : dashboardMarkup}
     `;
     this._hero = this.shadowRoot.querySelector(".hero");
     this._art = this.shadowRoot.querySelector(".art");
     this._button = this.shadowRoot.querySelector(".quick-feed");
     this._toolsKey = undefined;
+    this._toolsData = undefined;
+    this._dashboard = this.shadowRoot.querySelector(".wayne-dashboard");
+    this._graph = undefined;
     if (this._compact) this.shadowRoot.querySelector(".compact-link").href = this._config.dashboard_path;
+    else this._setupDashboard();
     for (const button of this.shadowRoot.querySelectorAll("button[data-mode]")) {
       button.addEventListener("click", () => this._change("mode", { mode: button.dataset.mode }, button));
     }
@@ -179,8 +161,60 @@ class WayneCard extends HTMLElement {
   }
 
   set hass(hass) {
+    if (this._hass?.connected === false && hass.connected) this._toolsKey = undefined;
     this._hass = hass;
     this._render();
+  }
+
+  _setupDashboard() {
+    this._tabs = [...this._dashboard.querySelectorAll("button[data-tab]")];
+    for (const [index, tab] of this._tabs.entries()) {
+      tab.addEventListener("click", () => this._showTab(tab.dataset.tab));
+      tab.addEventListener("keydown", (event) => {
+        const count = this._tabs.length;
+        const keys = {
+          ArrowRight: (index + 1) % count, ArrowLeft: (index + count - 1) % count,
+          Home: 0, End: count - 1,
+        };
+        if (keys[event.key] === undefined) return;
+        event.preventDefault();
+        const next = this._tabs[keys[event.key]];
+        this._showTab(next.dataset.tab);
+        next.focus();
+      });
+    }
+    const shortcut = this._dashboard.querySelector("[data-open-tab]");
+    shortcut.addEventListener("click", () => {
+      this._showTab(shortcut.dataset.openTab);
+      const panel = this._dashboard.querySelector(`[data-panel="${shortcut.dataset.focusPanel}"]`);
+      if (panel) {
+        panel.focus({ preventScroll: true });
+        panel.scrollIntoView({ block: "nearest" });
+      }
+    });
+    const graphSlot = this._dashboard.querySelector(".dashboard-graph");
+    if (this._config.show_temperature_graph) {
+      this._graph = graphSlot.querySelector("wayne-temperature-graph");
+      this._graph.setConfig({
+        entity: this._config.temperature_entity,
+        status_entity: this._config.entity,
+        title: this._config.graph_title ?? "Pantry temperature · 48 hours",
+        hours_to_show: this._config.hours_to_show ?? 48,
+      });
+      graphSlot.hidden = false;
+    } else {
+      graphSlot.remove();
+    }
+    this._showTab("overview");
+  }
+
+  _showTab(id) {
+    for (const tab of this._tabs) {
+      const selected = tab.dataset.tab === id;
+      tab.setAttribute("aria-selected", String(selected));
+      tab.tabIndex = selected ? 0 : -1;
+      this.shadowRoot.getElementById(tab.getAttribute("aria-controls")).hidden = !selected;
+    }
   }
 
   getCardSize() {
@@ -201,7 +235,7 @@ class WayneCard extends HTMLElement {
   }
 
   _render() {
-    if (!this._hass || !this._config) return;
+    if (!this._hass || !this._config || !this.isConnected) return;
     const entity = this._hass.states[this._config.entity];
     const temperature = this._hass.states[this._config.temperature_entity];
     const status = entity?.attributes ?? {};
@@ -237,8 +271,13 @@ class WayneCard extends HTMLElement {
       return;
     }
     this._text(".feed-label", fridge && status.feeding !== "on_track" ? "Fridge feed due" : "Next scheduled feed");
+    this._dashboard.dataset.dark = String(this._hass.themes?.darkMode === true);
+    if (this._graph) this._graph.hass = this._hass;
     this._text(".range", status.minimum_celsius == null
       ? "—" : `${status.minimum_celsius}–${status.maximum_celsius} °C`);
+    this._text(".storage-description", fridge
+      ? "Weekly feeding reminders · Pantry alerts paused"
+      : "Daily feeding reminders · Pantry temperature alerts");
     for (const button of this.shadowRoot.querySelectorAll("button[data-mode]")) {
       const selected = button.dataset.mode === (status.mode ?? "pantry");
       button.setAttribute("aria-pressed", String(selected));
@@ -248,6 +287,8 @@ class WayneCard extends HTMLElement {
     if (status.feeding && this._toolsKey !== toolsKey) {
       this._toolsKey = toolsKey;
       this._loadTools();
+    } else if (!status.feeding) {
+      this._toolsKey = undefined;
     }
     this.shadowRoot.querySelector(".notifications").hidden = status.notifications === "ready";
     const button = this._hass.states[this._config.feed_button];
@@ -268,8 +309,12 @@ class WayneCard extends HTMLElement {
 
   async _loadTools() {
     const request = ++this._toolsRequest;
-    const root = this.shadowRoot.querySelector(".care-tools");
+    const root = this._dashboard;
     const feedback = this.shadowRoot.querySelector(".tools-feedback");
+    if (!this._toolsData) {
+      feedback.hidden = false;
+      feedback.textContent = "Loading Wayne’s controls…";
+    }
     try {
       const data = await this._hass.callWS({ type: "wayne_sourdough/dashboard" });
       if (request !== this._toolsRequest || !root.isConnected) return;
@@ -299,8 +344,13 @@ class WayneCard extends HTMLElement {
     const feedback = this.shadowRoot.querySelector(".tools-feedback");
     feedback.hidden = false;
     feedback.textContent = "Saving…";
+    const formKey = button.form?.dataset.form;
     try {
       await this._hass.callWS(message);
+      if (formKey) {
+        const form = this._dashboard.querySelector(`form[data-form="${formKey}"]`);
+        if (form) form.dataset.discardDraft = "";
+      }
       await this._loadTools();
       feedback.hidden = false;
       feedback.textContent = "Saved.";

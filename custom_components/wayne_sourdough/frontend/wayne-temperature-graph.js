@@ -79,15 +79,15 @@ class WayneTemperatureGraph extends HTMLElement {
         svg { width: 100%; display: block; overflow: visible; color: var(--secondary-text-color); }
         svg text { fill: currentColor; font: 11px var(--primary-font-family, sans-serif); }
         .grid { stroke: var(--divider-color, #8d9299); stroke-width: 1; }
-        .band { fill: var(--success-color, #478767); opacity: 0.13; }
-        .limit { stroke: var(--success-color, #478767); stroke-width: 1.5; stroke-dasharray: 5 3; }
-        .actual { fill: none; stroke: var(--primary-color, #2775af); stroke-width: 2; stroke-linejoin: round; }
+        .band { fill: var(--wayne-plot-limit, var(--success-color, #478767)); opacity: 0.13; }
+        .limit { stroke: var(--wayne-plot-limit, var(--success-color, #478767)); stroke-width: 1.5; stroke-dasharray: 5 3; }
+        .actual { fill: none; stroke: var(--wayne-plot-reading, var(--primary-color, #2775af)); stroke-width: 2; stroke-linejoin: round; }
         .cursor { stroke: currentColor; stroke-width: 1; stroke-dasharray: 2 3; pointer-events: none; }
         p { min-height: 1.2em; margin: 0.35rem 0; color: var(--secondary-text-color); }
         ul { display: flex; flex-wrap: wrap; column-gap: 0.8rem; row-gap: 0.35rem; list-style: none; padding: 0; margin: 0.5rem 0 0; font-size: 0.85rem; }
         li { white-space: nowrap; }
-        li::before { display: inline-block; content: ""; width: 0.85rem; margin-right: 0.3rem; vertical-align: middle; border-top: 2px solid var(--primary-color, #2775af); }
-        li.target::before { border-top: 2px dashed var(--success-color, #478767); }
+        li::before { display: inline-block; content: ""; width: 0.85rem; margin-right: 0.3rem; vertical-align: middle; border-top: 2px solid var(--wayne-plot-reading, var(--primary-color, #2775af)); }
+        li.target::before { border-top: 2px dashed var(--wayne-plot-limit, var(--success-color, #478767)); }
         [hidden] { display: none !important; }
       </style>
       <ha-card>

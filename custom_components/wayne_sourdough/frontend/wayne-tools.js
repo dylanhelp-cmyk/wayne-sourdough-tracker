@@ -2,39 +2,31 @@ const RATINGS = { good: "Good", average: "Average", poor: "Poor" };
 const amountLabels = ["Starter", "Flour", "Water"];
 
 export const toolsStyles = `
-  .care-tools { margin-top: 1rem; }
-  .care-tools h3 { margin: 0; font-size: 1rem; }
-  .care-tools p { margin: 0.35rem 0 0.65rem; line-height: 1.4; }
-  .care-tools summary { padding: 0.1rem 0; }
-  .care-tools form, .care-tools .form-group { display: grid; gap: 0.7rem; }
-  .care-tools form { margin: 0.6rem 0; }
-  .care-tools label { display: block; }
+  .care-tools form { display: grid; gap: 0.85em; margin: 0.65em 0 0; }
+  .care-tools label { display: block; min-width: 0; color: var(--wayne-ink); font-weight: 650; font-size: 0.88em; }
+  .care-tools button[type="submit"] { justify-self: start; }
   .care-tools input, .care-tools select {
-    box-sizing: border-box; margin-top: 0.25rem; width: 100%; min-width: 0;
-    min-height: 42px; padding: 0.4rem 0.5rem; font: inherit; color: var(--primary-text-color);
-    color-scheme: light dark; background: var(--card-background-color, #303030);
-    border: 1px solid var(--divider-color); border-radius: 8px;
+    box-sizing: border-box; margin-top: 0.32em; width: 100%; min-width: 0;
+    min-height: max(44px, 2.7em); padding: 0.48em; font: inherit; font-size: max(16px, 1em);
+    font-weight: 500; color: var(--wayne-ink); background: var(--wayne-sheet);
+    border: 1px solid var(--wayne-line); border-radius: 0.6rem;
   }
-  .care-tools .form-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.5rem; }
-  .care-tools button, .mode-switch button { min-height: 44px; }
-  .care-tools .secondary-button, .mode-switch button {
-    background: transparent; color: var(--primary-text-color);
-    border: 1px solid var(--divider-color);
-  }
-  .care-tools button[aria-pressed="true"], .mode-switch button[aria-pressed="true"] {
-    border-color: #b17950; background: #714224; color: #fff8ee;
-  }
-  .care-tools .actions, .mode-switch { display: flex; gap: 0.4rem; }
+  .care-tools .form-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.5em; }
+  .care-tools .form-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.65em; }
+  .care-tools .actions { margin-top: 0.65em; }
   .care-tools .comparison { max-height: 23rem; overflow: auto; }
-  .comparison-row { padding: 0.65rem 0; border-bottom: 1px solid var(--divider-color); }
-  .comparison-row .secondary { margin: 0.3rem 0 0; }
-  .rating-bar { display: flex; height: 6px; border-radius: 8px; overflow: hidden; margin-top: 0.4rem; }
+  .comparison-row { padding: 0.65em 0; border-bottom: 1px solid var(--wayne-line); }
+  .comparison-row .secondary { margin: 0.3em 0 0; }
+  .rating-bar { display: flex; height: 0.42em; border-radius: 8px; overflow: hidden; margin-top: 0.45em; }
   .rating-bar .good { background: #5c9d63; }
   .rating-bar .average { background: #d39a40; }
   .rating-bar .poor { background: #ce705b; }
-  .bake-steps { margin: 0 0 0.7rem; padding-left: 1.5rem; }
-  .bake-steps li { padding-bottom: 0.4rem; }
-  .tools-feedback { margin-top: 0.6rem; }
+  .bake-steps { margin: 0.75em 0 0.8em; padding-left: 1.4em; }
+  .bake-steps li { padding: 0.55em 0 0.6em 0.1em; }
+  .bake-steps li + li { border-top: 1px solid var(--wayne-line); }
+  .bake-steps time { display: block; font-weight: 700; margin-bottom: 0.2em; }
+  .care-tools [data-panel="usual-feed"] > .secondary-button,
+  .care-tools [data-panel="monitoring"] > .secondary-button { margin-top: 0.75em; }
 `;
 
 function element(tag, label, classes) {
@@ -44,13 +36,13 @@ function element(tag, label, classes) {
   return node;
 }
 
-function panel(root, key, title, open) {
-  const details = element("details");
-  details.dataset.panel = key;
-  details.open = open.has(key);
-  details.append(element("summary", title));
-  root.append(details);
-  return details;
+function panel(root, key, title) {
+  const section = element("section", undefined, "dashboard-panel");
+  section.dataset.panel = key;
+  section.tabIndex = -1;
+  section.append(element("h2", title));
+  root.append(section);
+  return section;
 }
 
 function field(label, controls) {
@@ -84,8 +76,9 @@ function action(label, run, secondary = false) {
   return button;
 }
 
-function form(label, onSubmit) {
+function form(key, label, onSubmit) {
   const node = element("form");
+  node.dataset.form = key;
   node.addEventListener("submit", (event) => {
     event.preventDefault();
     onSubmit(new FormData(node), event.submitter ?? node.querySelector('button[type="submit"]'));
@@ -108,11 +101,9 @@ function grams(data) {
 }
 
 function ratePanel(root, data, formatDate, change, state) {
-  const ratings = element("section");
-  ratings.append(element("h3", "How was the rise?"));
+  const ratings = panel(root, "rise", "How was the rise?");
   if (!data.feeds.length) {
     ratings.append(element("p", "Log a feeding to rate its rise.", "secondary"));
-    root.append(ratings);
     return;
   }
   const selected = data.feeds.some((item) => item.time === state.ratingFeed)
@@ -135,15 +126,13 @@ function ratePanel(root, data, formatDate, change, state) {
   };
   feeds.addEventListener("change", () => { state.ratingFeed = feeds.value; update(); });
   const feedPicker = field("Feeding to rate", feeds);
-  feedPicker.className = "secondary";
   ratings.append(feedPicker, element("p", "Rate the best rise you saw.", "secondary"), actions);
-  root.append(ratings);
   update();
 }
 
-function experimentAndLog(root, data, change, open) {
-  const log = panel(root, "amounts", "Log a feed with amounts", open);
-  const feed = form("Log feeding", (values, button) => change("log", {
+function logPanel(root, data, change) {
+  const log = panel(root, "amounts", "Log a feed with amounts");
+  const feed = form("amounts", "Log feeding", (values, button) => change("log", {
     amounts: grams(values), variant: values.get("variant") ?? "", experiment: data.active_experiment ?? "",
   }, button));
   feed.node.append(amountsFields(data.preset));
@@ -155,8 +144,11 @@ function experimentAndLog(root, data, change, open) {
   }
   feed.node.append(feed.submit);
   log.append(feed.node);
+}
 
-  const trials = panel(root, "experiments", "Feeding experiments", open);
+function experimentPanel(root, data, change) {
+  const trials = panel(root, "experiments", "Feeding experiments");
+  const active = data.experiments[data.active_experiment];
   if (active) {
     trials.append(
       element("h3", active.name),
@@ -164,7 +156,7 @@ function experimentAndLog(root, data, change, open) {
       action("Finish experiment", (button) => change("experiment_finish", {experiment: data.active_experiment}, button), true),
     );
   } else {
-    const start = form("Start experiment", (values, button) =>
+    const start = form("experiment", "Start experiment", (values, button) =>
       change("experiment_start", Object.fromEntries(values), button));
     start.node.append(
       field("Experiment name", input("text", "name", undefined, { maxLength: 60, placeholder: "Overnight feeding ratios" })),
@@ -176,8 +168,8 @@ function experimentAndLog(root, data, change, open) {
   }
 }
 
-function comparisonPanel(root, data, open, state) {
-  const comparison = panel(root, "comparison", "Compare rise, ratio and temperature", open);
+function comparisonPanel(root, data, state) {
+  const comparison = panel(root, "comparison", "Compare rise, ratio and temperature");
   comparison.append(element("p", "Grouped by starter:flour:water and pantry temperature at feeding. The counts reflect the rises you rated.", "secondary"));
   const filter = select("experiment", [
     ["", "All feedings"], ...Object.entries(data.experiments).map(([id, trial]) => [id, trial.name]),
@@ -225,19 +217,27 @@ function comparisonPanel(root, data, open, state) {
   render();
 }
 
-function bakePanel(root, data, formatDate, change, open) {
-  const planner = panel(root, "bake", "Plan a bake", open);
+function bakePanel(root, data, formatDate, change) {
   const plan = data.plan;
   if (plan) {
+    const timeline = panel(root, "bake-timeline", "Your bake plan");
     const steps = element("ol", undefined, "bake-steps");
-    if (plan.take_out_at) steps.append(element("li", `${formatDate(plan.take_out_at)} · Take Wayne out of the fridge.`));
+    const step = (at, instruction) => {
+      const item = element("li");
+      const time = element("time", formatDate(at));
+      time.dateTime = at;
+      item.append(time, document.createTextNode(instruction));
+      return item;
+    };
+    if (plan.take_out_at) steps.append(step(plan.take_out_at, "Take Wayne out of the fridge."));
     steps.append(
-      element("li", `${formatDate(plan.feed_at)} · Feed ${plan.amounts[0]} g starter, ${plan.amounts[1]} g flour and ${plan.amounts[2]} g water (${plan.ratio}).`),
-      element("li", `${formatDate(plan.mix_at)} · Check the rise and bubbles. Set aside ${plan.reserve_grams} g and use ${plan.dough_grams} g if Wayne is ready.`),
+      step(plan.feed_at, `Feed ${plan.amounts[0]} g starter, ${plan.amounts[1]} g flour and ${plan.amounts[2]} g water (${plan.ratio}).`),
+      step(plan.mix_at, `Check the rise and bubbles. Set aside ${plan.reserve_grams} g and use ${plan.dough_grams} g if Wayne is ready.`),
     );
-    planner.append(steps, action("Clear plan", (button) => change("plan_clear", {}, button), true));
+    timeline.append(steps, action("Clear plan", (button) => change("plan_clear", {}, button), true));
   }
-  const bake = form(plan ? "Replace bake plan" : "Make bake plan", (values, button) => {
+  const planner = panel(root, "bake", "Plan a bake");
+  const bake = form("bake", plan ? "Replace bake plan" : "Make bake plan", (values, button) => {
     const ratio = String(values.get("ratio")).split(":").map((part) => Number(part.trim()));
     change("plan", {
       mix_at: values.get("mix_at"), parts: ratio,
@@ -246,10 +246,14 @@ function bakePanel(root, data, formatDate, change, open) {
     }, button);
   });
   const fridgeHours = input("number", "fridge_lead_hours", plan?.fridge_lead_hours ?? 12, { min: 0, max: 72, step: 0.5 });
+  const quantities = element("div", undefined, "form-pair");
+  quantities.append(
+    field("Starter for dough (g)", input("number", "dough_grams", plan?.dough_grams, { min: 1, max: 5000 })),
+    field("Starter to keep (g)", input("number", "reserve_grams", plan?.reserve_grams ?? 25, { min: 0, max: 5000 })),
+  );
   bake.node.append(
     field("When do you want to mix the dough?", input("datetime-local", "mix_at")),
-    field("Starter needed for the dough (g)", input("number", "dough_grams", plan?.dough_grams, { min: 1, max: 5000 })),
-    field("Starter to keep (g)", input("number", "reserve_grams", plan?.reserve_grams ?? 25, { min: 0, max: 5000 })),
+    quantities,
     field("Feeding ratio (starter:flour:water)", input("text", "ratio", plan?.ratio ?? data.preset_ratio ?? "1:2:2", { pattern: "[0-9]+:[0-9]+:[0-9]+" })),
     field("Estimated hours from feed to mixing", input("number", "rise_hours", plan?.rise_hours ?? 8, { min: 1, max: 48, step: 0.5 })),
   );
@@ -262,28 +266,33 @@ function bakePanel(root, data, formatDate, change, open) {
   planner.append(bake.node);
 }
 
-function settingsPanel(root, data, change, settings, refresh, open) {
-  const area = panel(root, "settings", "Wayne’s settings", open);
-  area.append(element("p", "Save the amounts you normally use. I fed Wayne will record them automatically.", "secondary"));
-  const preset = form("Save usual feed", (values, button) => change("preset", { amounts: grams(values) }, button));
+function settingsPanel(root, data, change, settings, refresh) {
+  const usual = panel(root, "usual-feed", "Usual feed");
+  usual.append(element("p", "I fed Wayne records these amounts automatically.", "secondary"));
+  const preset = form("preset", "Save usual feed", (values, button) => change("preset", { amounts: grams(values) }, button));
   preset.node.append(amountsFields(data.preset), preset.submit);
-  area.append(preset.node);
-  if (data.preset) area.append(action("Clear usual feed", (button) => change("preset", {}, button), true));
+  usual.append(preset.node);
+  if (data.preset) usual.append(action("Clear usual feed", (button) => change("preset", {}, button), true));
+  const area = panel(root, "monitoring", "Schedule and sensors");
   const config = data.settings;
   if (!config) {
     area.append(element("p", "A Home Assistant administrator can change the schedule, sensors and phone.", "secondary"));
     return;
   }
-  const setup = form("Save schedule and sensors", (values, button) => {
+  const setup = form("settings", "Save schedule and sensors", (values, button) => {
     const payload = Object.fromEntries(values);
     if (!payload.temperature_sensor) delete payload.temperature_sensor;
     settings(payload, button);
   });
+  const limits = element("div", undefined, "form-pair");
+  limits.append(
+    field("Lower pantry target (°C)", input("number", "min_temperature", config.min_temperature, { step: "any" })),
+    field("Upper pantry target (°C)", input("number", "max_temperature", config.max_temperature, { step: "any" })),
+  );
   setup.node.append(
     field("Feed time", input("time", "daily_feed_time", config.daily_feed_time, {step: 1})),
     field("Pantry temperature sensor", select("temperature_sensor", [["", "No sensor"], ...Object.entries(config.sensors)], config.temperature_sensor)),
-    field("Lower pantry target (°C)", input("number", "min_temperature", config.min_temperature, { step: "any" })),
-    field("Upper pantry target (°C)", input("number", "max_temperature", config.max_temperature, { step: "any" })),
+    limits,
     field("Companion app phone", select("phone", [["", "No phone"], ...Object.entries(config.phones)], config.phone)),
     setup.submit,
   );
@@ -291,11 +300,38 @@ function settingsPanel(root, data, change, settings, refresh, open) {
 }
 
 export function renderTools(root, data, formatDate, change, settings, refresh, state) {
-  const open = new Set([...root.querySelectorAll("details[open][data-panel]")].map((node) => node.dataset.panel));
-  root.replaceChildren();
-  ratePanel(root, data, formatDate, change, state);
-  experimentAndLog(root, data, change, open);
-  comparisonPanel(root, data, open, state);
-  bakePanel(root, data, formatDate, change, open);
-  settingsPanel(root, data, change, settings, refresh, open);
+  const forms = [...root.querySelectorAll("form[data-form]")];
+  const active = root.getRootNode().activeElement;
+  const drafts = new Map(forms.map((node) => [
+    node.dataset.form,
+    new Map(node.dataset.discardDraft === undefined
+      ? [...node.elements].filter((control) => control.name && control.value !== control.dataset.savedValue)
+        .map((control) => [control.name, control.value])
+      : []),
+  ]));
+  const blocks = root.querySelectorAll("[data-tools]");
+  for (const block of blocks) block.replaceChildren();
+  const [feeding, bake, preferences] = blocks;
+  logPanel(feeding, data, change);
+  ratePanel(feeding, data, formatDate, change, state);
+  experimentPanel(feeding, data, change);
+  comparisonPanel(feeding, data, state);
+  bakePanel(bake, data, formatDate, change);
+  settingsPanel(preferences, data, change, settings, refresh);
+
+  for (const node of root.querySelectorAll("form[data-form]")) {
+    const draft = drafts.get(node.dataset.form);
+    for (const control of node.elements) {
+      if (!control.name) continue;
+      control.dataset.savedValue = control.value;
+      const value = draft?.get(control.name);
+      if (value !== undefined && (control.tagName !== "SELECT" ||
+          [...control.options].some((option) => option.value === value))) {
+        control.value = value;
+      }
+      if (active?.form?.dataset.form === node.dataset.form && active.name === control.name) {
+        control.focus({ preventScroll: true });
+      }
+    }
+  }
 }
