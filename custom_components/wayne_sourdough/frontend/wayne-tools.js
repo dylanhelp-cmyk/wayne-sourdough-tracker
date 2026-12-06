@@ -88,7 +88,7 @@ function form(label, onSubmit) {
   const node = element("form");
   node.addEventListener("submit", (event) => {
     event.preventDefault();
-    onSubmit(new FormData(node), event.submitter);
+    onSubmit(new FormData(node), event.submitter ?? node.querySelector('button[type="submit"]'));
   });
   const submit = element("button", label);
   submit.type = "submit";

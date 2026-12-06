@@ -196,6 +196,7 @@ async def test_rise_experiments_and_legacy_feeds(
     hass, hass_ws_client, hass_storage, freezer
 ):
     """Old feed timestamps survive and rated feeds compare by ratio and temperature."""
+    client = await hass_ws_client()
     start = _local_datetime(8)
     freezer.move_to(start)
     legacy = (start - timedelta(days=1)).isoformat()
@@ -216,7 +217,6 @@ async def test_rise_experiments_and_legacy_feeds(
     hass.states.async_set(_PANTRY, "77", _TEMP_ATTRIBUTES)
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
-    client = await hass_ws_client()
     initial = await _dashboard_command(client, "dashboard")
     assert initial["feeds"] == [{"time": legacy}]
     await _dashboard_command(
@@ -282,6 +282,7 @@ async def test_rise_experiments_and_legacy_feeds(
     assert (await _dashboard_command(client, "dashboard"))["comparison"] == after[
         "comparison"
     ]
+    await client.close()
 
 
 async def test_fridge_schedule_bake_plan_and_dashboard_settings(
@@ -291,20 +292,21 @@ async def test_fridge_schedule_bake_plan_and_dashboard_settings(
     freezer,
 ):
     """Fridge mode silences pantry warnings and the plan uses the saved quantities."""
+    client = await hass_ws_client()
+    readonly = await hass_ws_client(access_token=hass_read_only_access_token)
     start = _local_datetime(8)
     freezer.move_to(start)
     phone = async_mock_service(hass, "notify", _PHONE)
     hass.states.async_set(_PANTRY, "86", _TEMP_ATTRIBUTES)
     entry = await _setup(hass, temperature_sensor=_PANTRY, phone=_PHONE)
     status_id = _entity(hass, entry, "sensor", "status")
-    client = await hass_ws_client()
-    readonly = await hass_ws_client(access_token=hass_read_only_access_token)
     data = await _dashboard_command(readonly, "dashboard")
     assert "settings" not in data
     await readonly.send_json_auto_id(
         {"type": f"{DOMAIN}/change", "action": "mode", "data": {"mode": "fridge"}}
     )
     assert (await readonly.receive_json())["success"] is False
+    await readonly.close()
     await _dashboard_command(
         client,
         "settings",
@@ -336,12 +338,13 @@ async def test_fridge_schedule_bake_plan_and_dashboard_settings(
     assert plan["amounts"] == [35, 70, 70]
     assert plan["feed_at"] == (mix - timedelta(hours=8)).isoformat()
     assert plan["take_out_at"] == (mix - timedelta(hours=20)).isoformat()
+    await client.close()
     await _advance(hass, freezer, _local_datetime(10) + timedelta(days=6))
     assert not phone
     await _advance(hass, freezer, _local_datetime(10) + timedelta(days=7))
     assert len(phone) == 1
     await _advance(hass, freezer, _local_datetime(10) + timedelta(days=8))
     assert len(phone) == 1
-    await _dashboard_command(client, "change", action="mode", data={"mode": "pantry"})
+    await entry.runtime_data.async_dashboard_action("mode", {"mode": "pantry"})
     assert not hass.states.get(status_id).attributes["temperature_warning"]
     assert hass.states.get(status_id).attributes["temperature"] == "warm"
