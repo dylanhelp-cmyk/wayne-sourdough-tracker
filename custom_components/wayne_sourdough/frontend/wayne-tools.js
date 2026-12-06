@@ -305,7 +305,7 @@ export function renderTools(root, data, formatDate, change, settings, refresh, s
   const drafts = new Map(forms.map((node) => [
     node.dataset.form,
     new Map(node.dataset.discardDraft === undefined
-      ? [...node.elements].filter((control) => control.name && control.value !== control.dataset.savedValue)
+      ? [...node.querySelectorAll("[name]")].filter((control) => control.value !== control.dataset.savedValue)
         .map((control) => [control.name, control.value])
       : []),
   ]));
@@ -321,12 +321,11 @@ export function renderTools(root, data, formatDate, change, settings, refresh, s
 
   for (const node of root.querySelectorAll("form[data-form]")) {
     const draft = drafts.get(node.dataset.form);
-    for (const control of node.elements) {
-      if (!control.name) continue;
+    for (const control of node.querySelectorAll("[name]")) {
       control.dataset.savedValue = control.value;
       const value = draft?.get(control.name);
       if (value !== undefined && (control.tagName !== "SELECT" ||
-          [...control.options].some((option) => option.value === value))) {
+          [...control.querySelectorAll("option")].some((option) => option.value === value))) {
         control.value = value;
       }
       if (active?.form?.dataset.form === node.dataset.form && active.name === control.name) {

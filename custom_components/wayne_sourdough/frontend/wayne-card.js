@@ -1,6 +1,6 @@
-import { dashboardMarkup, dashboardStyles } from "./wayne-dashboard.js?v=0.3.0";
-import { renderTools, toolsStyles } from "./wayne-tools.js?v=0.3.0";
-import "./wayne-temperature-graph.js?v=0.3.0";
+import { dashboardMarkup, dashboardStyles } from "./wayne-dashboard.js?v=0.3.1";
+import { renderTools, toolsStyles } from "./wayne-tools.js?v=0.3.1";
+import "./wayne-temperature-graph.js?v=0.3.1";
 
 const cardType = "wayne-sourdough-card";
 const defaults = {
