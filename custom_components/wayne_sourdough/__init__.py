@@ -9,6 +9,7 @@ from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 
+from . import websocket
 from .const import ASSET_PATH, DOMAIN
 from .runtime import WayneTracker
 
@@ -22,6 +23,7 @@ async def async_setup(hass: HomeAssistant, _config: dict[str, Any]) -> bool:
     await hass.http.async_register_static_paths(
         [StaticPathConfig(ASSET_PATH, str(static_path), False)]
     )
+    websocket.async_register(hass)
     return True
 
 

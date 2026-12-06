@@ -1,3 +1,5 @@
+import { renderTools, toolsStyles } from "./wayne-tools.js?v=0.2.0";
+
 const cardType = "wayne-sourdough-card";
 const defaults = {
   type: `custom:${cardType}`,
@@ -20,6 +22,7 @@ const temperatureLabels = {
   in_range: "Pantry in range",
   warm: "Pantry too warm",
   cool: "Pantry too cool",
+  fridge_pause: "Pantry alerts paused",
 };
 
 const styles = `
@@ -55,6 +58,16 @@ const styles = `
   .compact h2 { font-size: 1.22rem; }
   .compact p { font-size: 0.83rem; line-height: 1.3; }
   .compact .art { width: clamp(2.7rem, 25%, 4.25rem); }
+  .compact-link { display: block; color: var(--primary-text-color); text-decoration: none; }
+  .compact-link:focus-visible { outline: 3px solid var(--primary-color); outline-offset: -4px; }
+  .compact-details { padding: 0.65rem 0.8rem; }
+  .compact-details dl {
+    grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 0; gap: 0.45rem;
+  }
+  .compact-details dl div { padding: 0.4rem 0.5rem; }
+  .compact-details dd { font-size: 0.87rem; }
+  .mode-pill { font-size: 0.78rem; font-weight: 650; }
+  .mode-switch { margin: 0 0 0.85rem; }
   .body { padding: 1rem; }
   dl {
     display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.2rem), 1fr));
@@ -79,7 +92,21 @@ const styles = `
 
 const hero = `
   <img class="art" alt="" width="144" height="144">
-  <div><h2>Wayne</h2><p class="status"></p><p class="current"></p></div>
+  <div><h2>Wayne</h2><p class="mode-pill"></p><p class="status"></p><p class="current"></p></div>
+`;
+
+const compact = `
+  <a class="compact-link">
+    <div class="hero compact">${hero}</div>
+    <div class="compact-details">
+      <dl>
+        <div><dt>Last fed</dt><dd class="last-feed"></dd></div>
+        <div><dt>Scheduled feed</dt><dd class="next-feed"></dd></div>
+        <div><dt>Last feed ratio</dt><dd class="last-ratio"></dd></div>
+        <div><dt>Latest rated rise</dt><dd class="last-rise"></dd></div>
+      </dl>
+    </div>
+  </a>
 `;
 
 const monitor = `
@@ -87,12 +114,18 @@ const monitor = `
   <div class="body">
     <dl>
       <div><dt>Last fed</dt><dd class="last-feed"></dd></div>
-      <div><dt>Next scheduled feed</dt><dd class="next-feed"></dd></div>
+      <div><dt class="feed-label">Next scheduled feed</dt><dd class="next-feed"></dd></div>
       <div><dt>Pantry target</dt><dd class="range"></dd></div>
     </dl>
-    <button type="button">I fed Wayne</button>
+    <div class="mode-switch" role="group" aria-label="Wayne’s storage">
+      <button type="button" data-mode="pantry" aria-pressed="false">Pantry</button>
+      <button type="button" data-mode="fridge" aria-pressed="false">Fridge</button>
+    </div>
+    <button class="quick-feed" type="button">I fed Wayne</button>
     <p class="secondary feedback" role="status" hidden></p>
     <p class="secondary notifications" hidden>Phone notifications awaiting setup</p>
+    <p class="secondary tools-feedback" role="status">Loading Wayne’s tools…</p>
+    <div class="care-tools"></div>
     <details>
       <summary>Feeding and temperature log</summary>
       <h3>Recent feedings</h3><ul class="feed-list"></ul>
@@ -118,6 +151,8 @@ class WayneCard extends HTMLElement {
   constructor() {
     super();
     this.attachShadow({ mode: "open" });
+    this._formState = {};
+    this._toolsRequest = 0;
   }
 
   setConfig(config) {
@@ -127,13 +162,17 @@ class WayneCard extends HTMLElement {
     }
     this._compact = this._config.mode === "compact";
     this.shadowRoot.innerHTML = `
-      <style>${styles}</style>
-      <ha-card>${this._compact ? `<a class="hero compact">${hero}</a>` : monitor}</ha-card>
+      <style>${styles}${toolsStyles}</style>
+      <ha-card>${this._compact ? compact : monitor}</ha-card>
     `;
     this._hero = this.shadowRoot.querySelector(".hero");
     this._art = this.shadowRoot.querySelector(".art");
-    this._button = this.shadowRoot.querySelector("button");
-    if (this._compact) this._hero.href = this._config.dashboard_path;
+    this._button = this.shadowRoot.querySelector(".quick-feed");
+    this._toolsKey = undefined;
+    if (this._compact) this.shadowRoot.querySelector(".compact-link").href = this._config.dashboard_path;
+    for (const button of this.shadowRoot.querySelectorAll("button[data-mode]")) {
+      button.addEventListener("click", () => this._change("mode", { mode: button.dataset.mode }, button));
+    }
     this._button?.addEventListener("click", () => this._logFeed());
     this._render();
   }
@@ -144,7 +183,7 @@ class WayneCard extends HTMLElement {
   }
 
   getCardSize() {
-    return this._compact ? 2 : 6;
+    return this._compact ? 4 : 8;
   }
 
   getGridOptions() {
@@ -180,26 +219,98 @@ class WayneCard extends HTMLElement {
 
     const hasReading = temperature && Number.isFinite(Number(temperature.state));
     let current = pantry ?? "Waiting for a temperature reading";
-    if (hasReading) {
+    const fridge = status.mode === "fridge";
+    if (hasReading && !fridge) {
       const reading = this._hass.formatEntityState(temperature);
       current = pantryWarning && status.temperature_warning
         ? `${reading} · Temperature warning active` : reading;
     }
+    this._text(".mode-pill", status.feeding ? (fridge ? "Fridge · Weekly feeding" : "Pantry · Daily feeding") : "");
     this._text(".current", current);
-    if (this._compact) return;
-
     this._text(".last-feed", status.last_feed ? dateLabel(status.last_feed, this._hass) : "No feedings logged");
     this._text(".next-feed", dateLabel(status.next_feed, this._hass));
+    if (this._compact) {
+      this._text(".last-ratio", status.last_ratio ?? "—");
+      this._text(".last-rise", status.last_rise
+        ? status.last_rise[0].toUpperCase() + status.last_rise.slice(1) : "—");
+      return;
+    }
+    this._text(".feed-label", fridge && status.feeding !== "on_track" ? "Fridge feed due" : "Next scheduled feed");
     this._text(".range", status.minimum_celsius == null
       ? "—" : `${status.minimum_celsius}–${status.maximum_celsius} °C`);
+    for (const button of this.shadowRoot.querySelectorAll("button[data-mode]")) {
+      const selected = button.dataset.mode === (status.mode ?? "pantry");
+      button.setAttribute("aria-pressed", String(selected));
+      button.disabled = this._changing || selected || !status.feeding;
+    }
+    const toolsKey = `${status.dashboard_revision ?? 0}/${status.config_revision ?? 0}`;
+    if (status.feeding && this._toolsKey !== toolsKey) {
+      this._toolsKey = toolsKey;
+      this._loadTools();
+    }
     this.shadowRoot.querySelector(".notifications").hidden = status.notifications === "ready";
     const button = this._hass.states[this._config.feed_button];
     this._button.disabled = this._logging || !button || button.state === "unavailable";
-    this._list(".feed-list", (status.recent_feedings ?? []).map((entry) => dateLabel(entry, this._hass)), "No feedings yet");
+    const richer = this._toolsData?.feeds;
+    const entries = richer?.map((entry) => {
+      const measured = entry.amounts?.map((grams) => `${grams} g`).join(" / ");
+      const temp = entry.celsius == null ? "" : `${entry.celsius} °C`;
+      return [dateLabel(entry.time, this._hass), entry.ratio, measured, temp, entry.rating]
+        .filter(Boolean).join(" · ");
+    }) ?? (status.recent_feedings ?? []).map((entry) => dateLabel(entry, this._hass));
+    this._list(".feed-list", entries, "No feedings yet");
     this._list(".warning-list", (status.recent_warnings ?? []).map((warning) => {
       const label = warning.side === "warm" ? "Too warm" : "Too cool";
       return `${dateLabel(warning.time, this._hass)} · ${label} (${warning.celsius} °C)`;
     }), "No temperature warnings");
+  }
+
+  async _loadTools() {
+    const request = ++this._toolsRequest;
+    const root = this.shadowRoot.querySelector(".care-tools");
+    const feedback = this.shadowRoot.querySelector(".tools-feedback");
+    try {
+      const data = await this._hass.callWS({ type: "wayne_sourdough/dashboard" });
+      if (request !== this._toolsRequest || !root.isConnected) return;
+      this._toolsData = data;
+      renderTools(root, data, (value) => dateLabel(value, this._hass),
+        (action, payload, button) => this._change(action, payload, button),
+        (payload, button) => this._write({type: "wayne_sourdough/settings", ...payload}, button),
+        () => this._loadTools(), this._formState);
+      if (!this._changing) feedback.hidden = true;
+      this._render();
+    } catch {
+      if (request === this._toolsRequest) {
+        feedback.hidden = false;
+        feedback.textContent = "Wayne’s tools are unavailable. Refresh the dashboard to try again.";
+      }
+    }
+  }
+
+  _change(action, data, button) {
+    return this._write({ type: "wayne_sourdough/change", action, data }, button);
+  }
+
+  async _write(message, button) {
+    if (this._changing) return;
+    this._changing = true;
+    button.disabled = true;
+    const feedback = this.shadowRoot.querySelector(".tools-feedback");
+    feedback.hidden = false;
+    feedback.textContent = "Saving…";
+    try {
+      await this._hass.callWS(message);
+      await this._loadTools();
+      feedback.hidden = false;
+      feedback.textContent = "Saved.";
+    } catch (error) {
+      feedback.hidden = false;
+      feedback.textContent = error?.message || "Couldn’t save. Try again.";
+    } finally {
+      this._changing = false;
+      button.disabled = false;
+      this._render();
+    }
   }
 
   _list(selector, entries, empty) {

@@ -82,7 +82,8 @@ def _schema(hass: HomeAssistant, current: Mapping[str, Any]) -> vol.Schema:
     )
 
 
-def _validate(hass: HomeAssistant, data: dict[str, Any]) -> dict[str, str]:
+def validate_settings(hass: HomeAssistant, data: dict[str, Any]) -> dict[str, str]:
+    """Check settings from the config flow and the dashboard."""
     errors = {}
     try:
         feed_time = time.fromisoformat(data[CONF_DAILY_FEED_TIME])
@@ -122,7 +123,7 @@ class WayneConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         """Set up Wayne."""
         errors = {}
         if user_input is not None:
-            errors = _validate(self.hass, user_input)
+            errors = validate_settings(self.hass, user_input)
             if not errors:
                 return self.async_create_entry(title=DEVICE_NAME, data=user_input)
         return self.async_show_form(
@@ -141,7 +142,7 @@ class WayneOptionsFlow(config_entries.OptionsFlow):
         """Edit the feeding and notification settings."""
         errors = {}
         if user_input is not None:
-            errors = _validate(self.hass, user_input)
+            errors = validate_settings(self.hass, user_input)
             if not errors:
                 return self.async_create_entry(title="", data=user_input)
         current = self.config_entry.options or self.config_entry.data

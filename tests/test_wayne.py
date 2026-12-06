@@ -7,7 +7,11 @@ from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import entity_registry
 from homeassistant.util import dt as dt_util
-from pytest_homeassistant.common import async_fire_time_changed, async_mock_service
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    async_mock_service,
+)
 
 from custom_components.wayne_sourdough.const import DASHBOARD_PATH, DOMAIN
 
@@ -179,3 +183,165 @@ async def test_temperature_warning_continuity_and_recovery(hass, freezer):
     await _advance(hass, freezer, _local_datetime(11, 1))
     assert len(phone) == 2
     assert hass.states.get(status_id).attributes["recent_warnings"][0]["side"] == "cool"
+
+
+async def _dashboard_command(client, command, **values):
+    await client.send_json_auto_id({"type": f"{DOMAIN}/{command}", **values})
+    response = await client.receive_json()
+    assert response["success"], response
+    return response["result"]
+
+
+async def test_rise_experiments_and_legacy_feeds(
+    hass, hass_ws_client, hass_storage, freezer
+):
+    """Old feed timestamps survive and rated feeds compare by ratio and temperature."""
+    start = _local_datetime(8)
+    freezer.move_to(start)
+    legacy = (start - timedelta(days=1)).isoformat()
+    entry = MockConfigEntry(domain=DOMAIN, data={"temperature_sensor": _PANTRY})
+    entry.add_to_hass(hass)
+    hass_storage[f"{DOMAIN}.{entry.entry_id}"] = {
+        "version": 1,
+        "minor_version": 1,
+        "key": f"{DOMAIN}.{entry.entry_id}",
+        "data": {
+            "started": legacy,
+            "feeds": [legacy],
+            "warnings": [],
+            "active_warning": None,
+            "reminder_day": None,
+        },
+    }
+    hass.states.async_set(_PANTRY, "77", _TEMP_ATTRIBUTES)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    client = await hass_ws_client()
+    initial = await _dashboard_command(client, "dashboard")
+    assert initial["feeds"] == [{"time": legacy}]
+    await _dashboard_command(
+        client, "change", action="rate", data={"feed": legacy, "rating": "average"}
+    )
+    await _dashboard_command(
+        client, "change", action="preset", data={"amounts": [15, 30, 30]}
+    )
+    await _dashboard_command(
+        client,
+        "change",
+        action="experiment_start",
+        data={
+            "name": "Overnight feeds",
+            "a": "Usual",
+            "b": "Larger feed",
+        },
+    )
+    flags = await _dashboard_command(client, "dashboard")
+    trial = flags["active_experiment"]
+    await _dashboard_command(
+        client,
+        "change",
+        action="log",
+        data={
+            "amounts": [12.5, 25, 25],
+            "experiment": trial,
+            "variant": "a",
+        },
+    )
+    await _dashboard_command(
+        client,
+        "change",
+        action="rate",
+        data={
+            "feed": start.isoformat(),
+            "rating": "good",
+        },
+    )
+    await _dashboard_command(
+        client, "change", action="experiment_finish", data={"experiment": trial}
+    )
+    after = await _dashboard_command(client, "dashboard")
+    assert after["preset_ratio"] == "1:2:2"
+    assert after["active_experiment"] is None
+    assert after["feeds"][0]["rating"] == "good"
+    assert after["comparison"] == {
+        "groups": [
+            {
+                "experiment": trial,
+                "variant": "a",
+                "ratio": "1:2:2",
+                "band": 24,
+                "good": 1,
+                "average": 0,
+                "poor": 0,
+            }
+        ],
+        "incomplete": 1,
+    }
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert (await _dashboard_command(client, "dashboard"))["comparison"] == after[
+        "comparison"
+    ]
+
+
+async def test_fridge_schedule_bake_plan_and_dashboard_settings(
+    hass,
+    hass_ws_client,
+    hass_read_only_access_token,
+    freezer,
+):
+    """Fridge mode silences pantry warnings and the plan uses the saved quantities."""
+    start = _local_datetime(8)
+    freezer.move_to(start)
+    phone = async_mock_service(hass, "notify", _PHONE)
+    hass.states.async_set(_PANTRY, "86", _TEMP_ATTRIBUTES)
+    entry = await _setup(hass, temperature_sensor=_PANTRY, phone=_PHONE)
+    status_id = _entity(hass, entry, "sensor", "status")
+    client = await hass_ws_client()
+    readonly = await hass_ws_client(access_token=hass_read_only_access_token)
+    data = await _dashboard_command(readonly, "dashboard")
+    assert "settings" not in data
+    await readonly.send_json_auto_id(
+        {"type": f"{DOMAIN}/change", "action": "mode", "data": {"mode": "fridge"}}
+    )
+    assert (await readonly.receive_json())["success"] is False
+    await _dashboard_command(
+        client,
+        "settings",
+        daily_feed_time="10:00:00",
+        min_temperature=24,
+        max_temperature=27,
+        phone=_PHONE,
+        temperature_sensor=_PANTRY,
+    )
+    await hass.async_block_till_done()
+    await _dashboard_command(client, "change", action="mode", data={"mode": "fridge"})
+    assert hass.states.get(status_id).attributes["temperature"] == "fridge_pause"
+
+    mix = start + timedelta(days=2)
+    await _dashboard_command(
+        client,
+        "change",
+        action="plan",
+        data={
+            "mix_at": mix.isoformat(),
+            "dough_grams": 150,
+            "reserve_grams": 25,
+            "parts": [1, 2, 2],
+            "rise_hours": 8,
+            "fridge_lead_hours": 12,
+        },
+    )
+    plan = (await _dashboard_command(client, "dashboard"))["plan"]
+    assert plan["amounts"] == [35, 70, 70]
+    assert plan["feed_at"] == (mix - timedelta(hours=8)).isoformat()
+    assert plan["take_out_at"] == (mix - timedelta(hours=20)).isoformat()
+    await _advance(hass, freezer, _local_datetime(10) + timedelta(days=6))
+    assert not phone
+    await _advance(hass, freezer, _local_datetime(10) + timedelta(days=7))
+    assert len(phone) == 1
+    await _advance(hass, freezer, _local_datetime(10) + timedelta(days=8))
+    assert len(phone) == 1
+    await _dashboard_command(client, "change", action="mode", data={"mode": "pantry"})
+    assert not hass.states.get(status_id).attributes["temperature_warning"]
+    assert hass.states.get(status_id).attributes["temperature"] == "warm"

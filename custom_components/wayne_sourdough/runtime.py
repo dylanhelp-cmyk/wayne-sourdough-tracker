@@ -29,7 +29,16 @@ from .const import (
     DEFAULT_MIN_TEMPERATURE,
     DOMAIN,
 )
-from .model import FeedingSchedule, celsius, feeding_schedule, temperature_side
+from .model import (
+    FeedingSchedule,
+    build_plan,
+    celsius,
+    compare_rises,
+    feed_ratio,
+    feeding_schedule,
+    fridge_schedule,
+    temperature_side,
+)
 
 _LOGGER = logging.getLogger(__name__)
 _WARNING_AFTER = timedelta(hours=1)
@@ -61,6 +70,7 @@ class WayneTracker:
         )
         self._feed_time = time.fromisoformat(DEFAULT_DAILY_FEED_TIME)
         self._phone = ""
+        self._config_revision = 0
         self._outside_since: datetime | None = None
         self._retry_at: dict[str, datetime] = {}
         self.temperature: float | None = None
@@ -105,6 +115,7 @@ class WayneTracker:
             if self._phone != phone:
                 self._retry_at.clear()
             self._phone = phone
+            self._config_revision += 1
             if self._untrack_feed_time:
                 self._untrack_feed_time()
                 self._untrack_feed_time = None
@@ -152,19 +163,159 @@ class WayneTracker:
         self._watchers.add(listener)
         return lambda: self._watchers.discard(listener)
 
-    async def async_log_feed(self) -> None:
+    async def async_log_feed(
+        self,
+        amounts: list[int | float] | None = None,
+        variant: str = "",
+        expected_experiment: str = "",
+    ) -> None:
         """Save a new feeding before acknowledging the button press."""
         async with self._lock:
-            if self._closed:
-                raise HomeAssistantError("Wayne is reloading. Try again in a moment.")
+            self._require_open()
             now = dt_util.utcnow()
             feeds = self._saved["feeds"]
             if feeds and now - datetime.fromisoformat(feeds[-1]) < timedelta(
                 seconds=15
             ):
                 return
-            await self._async_save(feeds=[*feeds, now.isoformat()][-_MAX_FEEDS:])
+            experiment = self._saved.get("active_experiment")
+            if variant and (not experiment or experiment != expected_experiment):
+                raise HomeAssistantError(
+                    "The active experiment changed. Please try again."
+                )
+            selected = amounts or self._saved.get("preset")
+            timestamp = now.isoformat()
+            details = {
+                "amounts": selected,
+                "ratio": feed_ratio(selected) if selected else None,
+                "celsius": (
+                    round(self.temperature, 1)
+                    if self.temperature is not None and not self.in_fridge
+                    else None
+                ),
+                "mode": "fridge" if self.in_fridge else "pantry",
+            }
+            if variant:
+                details.update(experiment=experiment, variant=variant)
+            recent = [*feeds, timestamp][-_MAX_FEEDS:]
+            kept = set(recent)
+            previous = {
+                key: value
+                for key, value in self._saved.get("feed_details", {}).items()
+                if key in kept
+            }
+            await self._async_save_dashboard(
+                feeds=recent, feed_details={**previous, timestamp: details}
+            )
             self._publish(now)
+
+    @property
+    def in_fridge(self) -> bool:
+        """Return whether the starter is stored in the fridge."""
+        return bool(self._saved.get("fridge_since"))
+
+    @callback
+    def dashboard_data(self) -> dict:
+        """Return the full dashboard data outside the recorder state."""
+        details = self._saved.get("feed_details", {})
+        timestamps = self._saved["feeds"]
+        preset = self._saved.get("preset")
+        records = [
+            {"time": stamp, **details.get(stamp, {})} for stamp in reversed(timestamps)
+        ]
+        return {
+            "feeds": records[:30],
+            "comparison": compare_rises(records),
+            "preset": preset,
+            "preset_ratio": feed_ratio(preset) if preset else None,
+            "experiments": self._saved.get("experiments", {}),
+            "active_experiment": self._saved.get("active_experiment"),
+            "plan": self._saved.get("plan"),
+            "mode": "fridge" if self.in_fridge else "pantry",
+        }
+
+    async def async_dashboard_action(self, action: str, data: dict) -> None:
+        """Apply a validated dashboard change and publish its result."""
+        async with self._lock:
+            self._require_open()
+            now = dt_util.utcnow()
+            changes = {}
+            if action == "rate":
+                stamp = data["feed"]
+                if stamp not in self._saved["feeds"]:
+                    raise HomeAssistantError(
+                        "That feed is no longer in Wayne’s history."
+                    )
+                details = self._saved.get("feed_details", {})
+                changes["feed_details"] = {
+                    **details,
+                    stamp: {**details.get(stamp, {}), "rating": data["rating"]},
+                }
+            elif action == "preset":
+                changes["preset"] = data.get("amounts")
+            elif action == "mode":
+                if self.in_fridge == (data["mode"] == "fridge"):
+                    return
+                changes.update(
+                    fridge_since=now.isoformat() if data["mode"] == "fridge" else None,
+                    fridge_reminder=None,
+                    active_warning=None,
+                )
+            elif action == "experiment_start":
+                if self._saved.get("active_experiment"):
+                    raise HomeAssistantError("Finish the active experiment first.")
+                if data["a"].casefold() == data["b"].casefold():
+                    raise HomeAssistantError("Give the two versions different names.")
+                experiments = self._saved.get("experiments", {})
+                changes["experiments"] = {**experiments, now.isoformat(): data}
+                changes["active_experiment"] = now.isoformat()
+            elif action == "experiment_finish":
+                if data["experiment"] != self._saved.get("active_experiment"):
+                    raise HomeAssistantError(
+                        "The active experiment has already changed."
+                    )
+                changes["active_experiment"] = None
+            elif action == "plan":
+                try:
+                    mix_at = datetime.fromisoformat(data["mix_at"])
+                except ValueError as exc:
+                    raise HomeAssistantError(
+                        "Choose a valid time to mix the dough."
+                    ) from exc
+                if mix_at.tzinfo is None:
+                    mix_at = mix_at.replace(tzinfo=dt_util.DEFAULT_TIME_ZONE)
+                mix_at = dt_util.as_utc(mix_at)
+                if mix_at <= now:
+                    raise HomeAssistantError("Choose a future time to mix the dough.")
+                changes["plan"] = build_plan(
+                    mix_at,
+                    data["dough_grams"],
+                    data["reserve_grams"],
+                    data["parts"],
+                    data["rise_hours"],
+                    data["fridge_lead_hours"],
+                    self.in_fridge,
+                )
+            elif action == "plan_clear":
+                changes["plan"] = None
+            await self._async_save_dashboard(**changes)
+            if action == "mode":
+                self._outside_since = (
+                    now
+                    if not self.in_fridge and self.temperature_state in ("cool", "warm")
+                    else None
+                )
+                self._retry_at.pop("temperature", None)
+            self._publish(now)
+
+    def _require_open(self) -> None:
+        if self._closed:
+            raise HomeAssistantError("Wayne is reloading. Try again in a moment.")
+
+    async def _async_save_dashboard(self, **changes: Any) -> None:
+        await self._async_save(
+            **changes, dashboard_revision=self._saved.get("dashboard_revision", 0) + 1
+        )
 
     async def _async_save(self, **changes: Any) -> None:
         data = {**self._saved, **changes}
@@ -199,7 +350,9 @@ class WayneTracker:
         else:
             side = temperature_side(reading, minimum, maximum)
             if self.temperature_state != side:
-                self._outside_since = now if side in ("cool", "warm") else None
+                self._outside_since = (
+                    now if not self.in_fridge and side in ("cool", "warm") else None
+                )
             self.temperature_state = side
 
         if active := self._saved["active_warning"]:
@@ -212,18 +365,29 @@ class WayneTracker:
 
     def _schedule(self, now: datetime) -> FeedingSchedule:
         feeds = self._saved["feeds"]
+        last_feed = datetime.fromisoformat(feeds[-1]) if feeds else None
+        if self.in_fridge:
+            schedule, _ = fridge_schedule(
+                now,
+                self._feed_time,
+                datetime.fromisoformat(self._saved["fridge_since"]),
+                last_feed,
+                dt_util.DEFAULT_TIME_ZONE,
+            )
+            return schedule
         return feeding_schedule(
             now,
             self._feed_time,
             datetime.fromisoformat(self._saved["started"]),
-            datetime.fromisoformat(feeds[-1]) if feeds else None,
+            last_feed,
             dt_util.DEFAULT_TIME_ZONE,
         )
 
     async def _async_update(self, now: datetime) -> None:
         active = self._saved["active_warning"]
         if (
-            not active
+            not self.in_fridge
+            and not active
             and self.temperature is not None
             and self._outside_since
             and now - self._outside_since >= _WARNING_AFTER
@@ -241,9 +405,22 @@ class WayneTracker:
         self._publish(now)
 
         today = dt_util.as_local(now).date().isoformat()
+        reminder = {}
+        if self.in_fridge:
+            feeds = self._saved["feeds"]
+            _, period = fridge_schedule(
+                now,
+                self._feed_time,
+                datetime.fromisoformat(self._saved["fridge_since"]),
+                datetime.fromisoformat(feeds[-1]) if feeds else None,
+                dt_util.DEFAULT_TIME_ZONE,
+            )
+            if period != self._saved.get("fridge_reminder"):
+                reminder["fridge_reminder"] = period
         if (
             self._schedule(now).remind_today
             and self._saved["reminder_day"] != today
+            and (not self.in_fridge or reminder)
             and await self._async_notify(
                 "feeding",
                 now,
@@ -251,7 +428,7 @@ class WayneTracker:
                 "Tap to check on Wayne and log his feed.",
             )
         ):
-            await self._async_save(reminder_day=today)
+            await self._async_save(reminder_day=today, **reminder)
         if active and not active["notified"] and self._temperature_warning:
             label = "too warm" if active["side"] == "warm" else "too cool"
             if await self._async_notify(
@@ -265,7 +442,9 @@ class WayneTracker:
     @property
     def _temperature_warning(self) -> bool:
         return bool(
-            self._saved["active_warning"] and self.temperature_state in ("cool", "warm")
+            not self.in_fridge
+            and self._saved["active_warning"]
+            and self.temperature_state in ("cool", "warm")
         )
 
     @property
@@ -311,13 +490,25 @@ class WayneTracker:
         alarming = self._temperature_warning
         if schedule.state == "overdue" or alarming:
             self.mood = "angry"
-        elif schedule.state == "on_track" and self.temperature_state == "in_range":
+        elif schedule.state == "on_track" and (
+            self.in_fridge or self.temperature_state == "in_range"
+        ):
             self.mood = "happy"
         else:
             self.mood = "neutral"
+        details = self._saved.get("feed_details", {})
+        latest = details.get(feeds[-1], {}) if feeds else {}
+        latest_rating = next(
+            (
+                (stamp, details[stamp]["rating"])
+                for stamp in reversed(feeds)
+                if details.get(stamp, {}).get("rating")
+            ),
+            None,
+        )
         self.status = {
             "feeding": schedule.state,
-            "temperature": self.temperature_state,
+            "temperature": "fridge_pause" if self.in_fridge else self.temperature_state,
             "temperature_warning": alarming,
             "minimum_celsius": self._monitor[1],
             "maximum_celsius": self._monitor[2],
@@ -326,6 +517,13 @@ class WayneTracker:
             "recent_feedings": list(reversed(feeds[-20:])),
             "recent_warnings": list(reversed(self._saved["warnings"][-10:])),
             "notifications": "ready" if self._phone_ready else "pending",
+            "mode": "fridge" if self.in_fridge else "pantry",
+            "last_ratio": latest.get("ratio"),
+            "last_rise": latest_rating[1] if latest_rating else None,
+            "last_rise_feed": latest_rating[0] if latest_rating else None,
+            "dashboard_revision": self._saved.get("dashboard_revision", 0),
+            "config_revision": self._config_revision,
+            "has_bake_plan": bool(self._saved.get("plan")),
         }
         for listener in self._watchers:
             listener()
