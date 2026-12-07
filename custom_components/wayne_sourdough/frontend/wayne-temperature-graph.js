@@ -1,5 +1,7 @@
 const graphType = "wayne-temperature-graph";
 const hour = 3600000;
+const sampleInterval = 5 * 60000;
+const halfWindow = 15 * 60000;
 const plot = { left: 36, right: 347, top: 13, bottom: 168 };
 const defaults = {
   type: `custom:${graphType}`,
@@ -43,20 +45,49 @@ function temperatureHistory(records, current, start, end, unit) {
   return visible;
 }
 
-function stepPath(points, end, x, y) {
-  let path = "";
-  let previous = null;
-  for (const [time, value] of points) {
-    const column = x(time).toFixed(2);
-    if (value !== null) {
-      const height = y(value).toFixed(2);
-      path += previous === null ? `M${column},${height}` : `H${column}V${height}`;
-    } else if (previous !== null) {
-      path += `H${column}`;
-    }
-    previous = value;
+function averageSegment(points, end) {
+  const start = points[0][0];
+  if (start === end) return [points[0]];
+  // Recorder readings hold until the next change. Integrate by time so that
+  // a cluster of frequent updates does not outweigh an equally long quiet period.
+  const areas = [0];
+  for (let i = 1; i < points.length; i += 1) {
+    const [previousTime, previousValue] = points[i - 1];
+    areas.push(areas[i - 1] + (points[i][0] - previousTime) * previousValue);
   }
-  return previous === null ? path : `${path}H${x(end).toFixed(2)}`;
+  function areaAt(time) {
+    let low = 0;
+    let high = points.length;
+    while (high - low > 1) {
+      const middle = Math.floor((low + high) / 2);
+      if (points[middle][0] <= time) low = middle;
+      else high = middle;
+    }
+    const [at, value] = points[low];
+    return areas[low] + (time - at) * value;
+  }
+  const samples = [];
+  for (let time = start; ; time = Math.min(time + sampleInterval, end)) {
+    const from = Math.max(start, time - halfWindow);
+    const to = Math.min(end, time + halfWindow);
+    samples.push([time, (areaAt(to) - areaAt(from)) / (to - from)]);
+    if (time === end) return samples;
+  }
+}
+
+export function trendPath(points, end, x, y) {
+  const paths = [];
+  let segment = [];
+  for (const [time, value] of [...points, [end, null]]) {
+    if (value !== null) segment.push([time, value]);
+    else if (segment.length) {
+      const samples = averageSegment(segment, time);
+      paths.push(samples.map(([at, average], index) =>
+        `${index ? "L" : "M"}${x(at).toFixed(2)},${y(average).toFixed(2)}`).join(""));
+      segment = [];
+    }
+  }
+  return paths.join("");
 }
 
 class WayneTemperatureGraph extends HTMLElement {
@@ -93,11 +124,11 @@ class WayneTemperatureGraph extends HTMLElement {
       <ha-card>
         <header><h2></h2><a aria-label="Open temperature history">›</a></header>
         <p class="reading"></p>
-        <svg viewBox="0 0 354 193" role="img" aria-label="Pantry temperature and ideal limits">
+        <svg viewBox="0 0 354 193" role="img" aria-label="Thirty-minute pantry temperature trend and ideal limits">
           <g class="plot"></g><path class="cursor" hidden></path>
         </svg>
         <ul aria-label="Graph legend">
-          <li>Pantry temperature</li><li class="target lower"></li><li class="target upper"></li>
+          <li>30 min average</li><li class="target lower"></li><li class="target upper"></li>
         </ul>
       </ha-card>`;
     this._svg = this.shadowRoot.querySelector("svg");
@@ -212,7 +243,7 @@ class WayneTemperatureGraph extends HTMLElement {
     const band = hasTargets ? `<rect class="band" x="${plot.left}" y="${y(upper)}" width="${plot.right - plot.left}" height="${y(lower) - y(upper)}"></rect>
       ${targetLine(lower)}${targetLine(upper)}` : "";
     this._svg.querySelector(".plot").innerHTML = `${grid}${band}
-      <path class="actual" d="${stepPath(this._points, end, x, y)}"></path>
+      <path class="actual" d="${trendPath(this._points, end, x, y)}"></path>
       <text x="${plot.left}" y="188">${Number(this._config.hours_to_show)}h ago</text>
       <text x="${(plot.left + plot.right) / 2}" y="188" text-anchor="middle">${this._config.hours_to_show / 2}h ago</text>
       <text x="${plot.right}" y="188" text-anchor="end">Now</text>`;

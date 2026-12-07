@@ -23,6 +23,13 @@
     "step": {
       "init": {
         "title": "Wayne's settings",
+        "menu_options": {
+          "settings": "Feeding and notifications",
+          "history": "Manage history"
+        }
+      },
+      "settings": {
+        "title": "Feeding and notifications",
         "description": "A feeding logged on the same day skips the reminder. The feed time uses Home Assistant's timezone.",
         "data": {
           "daily_feed_time": "Daily feed time",
@@ -31,12 +38,61 @@
           "max_temperature": "Upper pantry target",
           "phone": "Companion app phone"
         }
+      },
+      "history": {
+        "title": "Manage Wayne’s history",
+        "description": "Review Wayne’s saved records and Home Assistant’s recorded readings. {message}",
+        "menu_options": {
+          "history_category": "Feedings, rise ratings, warnings and plans",
+          "recorded_history": "Temperature readings and recorded activity",
+          "settings": "Feeding and notification settings"
+        }
+      },
+      "history_category": {
+        "title": "Wayne’s saved records",
+        "description": "Choose what you’d like to review.",
+        "data": {"category": "Record type"}
+      },
+      "history_records": {
+        "title": "Review or select records",
+        "description": "{category} · {count} saved. Open the list to review each record. Select any records you want to delete, then continue to review the deletion.",
+        "data": {"records": "Saved records"}
+      },
+      "history_empty": {
+        "title": "No saved records",
+        "description": "There are no saved records in {category}.",
+        "menu_options": {"history_category": "Choose another record type", "history": "Manage history"}
+      },
+      "confirm_history": {
+        "title": "Confirm deletion",
+        "description": "Permanently delete {count} selected record(s) from {category}? Deleting a feeding also removes its rise rating. Deleting an experiment keeps its feedings, with the experiment labels removed.",
+        "data": {"confirm": "Permanently delete the selected records"}
+      },
+      "recorded_history": {
+        "title": "Home Assistant recorded history",
+        "description": "Open History to review Wayne’s records. {links}\n\nChoose entities to clean up. Set days to keep to 0 to remove all readings or activity so far. The original pantry sensor has its own history. See [Statistics](/developer-tools/statistics) for longer-term temperature summaries.",
+        "data": {
+          "entities": "Wayne entities",
+          "keep_days": "Days of recent history to keep",
+          "statistics": "Also delete all stored statistics for the selected entities"
+        }
+      },
+      "confirm_recorded": {
+        "title": "Confirm Recorder cleanup",
+        "description": "Permanently delete recorded history for {entities}, keeping the latest {days} day(s).{statistics}",
+        "data": {"confirm": "Permanently delete the selected history"}
       }
     },
     "error": {
       "invalid_range": "Enter a maximum temperature higher than the minimum.",
       "invalid_sensor": "Choose the temperature sensor beside the jar.",
-      "invalid_time": "Enter a valid local time."
+      "invalid_time": "Enter a valid local time.",
+      "invalid_selection": "Select at least one available record or entity.",
+      "confirmation_required": "Confirm the deletion to continue."
+    },
+    "abort": {
+      "tracker_unavailable": "Wayne’s integration must be running to manage history.",
+      "recorder_unavailable": "Home Assistant Recorder or Wayne’s entities are unavailable."
     }
   },
   "entity": {

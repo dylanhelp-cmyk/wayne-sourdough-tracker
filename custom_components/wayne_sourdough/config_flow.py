@@ -25,6 +25,7 @@ from .const import (
     DEVICE_NAME,
     DOMAIN,
 )
+from .history import WayneHistoryFlow
 
 
 def _schema(hass: HomeAssistant, current: Mapping[str, Any]) -> vol.Schema:
@@ -133,10 +134,16 @@ class WayneConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         )
 
 
-class WayneOptionsFlow(config_entries.OptionsFlow):
+class WayneOptionsFlow(WayneHistoryFlow):
     """Update settings while the tracker is running."""
 
     async def async_step_init(
+        self, _: dict[str, Any] | None = None
+    ) -> config_entries.ConfigFlowResult:
+        """Open Wayne's settings menu."""
+        return self.async_show_menu(step_id="init", menu_options=["settings", "history"])
+
+    async def async_step_settings(
         self, user_input: dict[str, Any] | None = None
     ) -> config_entries.ConfigFlowResult:
         """Edit the feeding and notification settings."""
@@ -147,7 +154,7 @@ class WayneOptionsFlow(config_entries.OptionsFlow):
                 return self.async_create_entry(title="", data=user_input)
         current = self.config_entry.options or self.config_entry.data
         return self.async_show_form(
-            step_id="init",
+            step_id="settings",
             data_schema=_schema(self.hass, user_input or current),
             errors=errors,
         )

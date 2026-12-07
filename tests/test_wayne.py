@@ -1,6 +1,7 @@
 """Exercise Wayne through Home Assistant's config flows and entities."""
 
 from datetime import UTC, datetime, timedelta
+from unittest.mock import patch
 
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.const import STATE_UNAVAILABLE
@@ -45,6 +46,9 @@ async def _setup(hass, **settings):
 
 async def _options(hass, entry, **settings):
     form = await hass.config_entries.options.async_init(entry.entry_id)
+    form = await hass.config_entries.options.async_configure(
+        form["flow_id"], {"next_step_id": "settings"}
+    )
     result = await hass.config_entries.options.async_configure(
         form["flow_id"], settings
     )
@@ -56,6 +60,82 @@ async def _advance(hass, freezer, when):
     freezer.move_to(when)
     async_fire_time_changed(hass, when)
     await hass.async_block_till_done()
+
+
+async def test_history_options_delete_selected_records_and_scope_recorder(
+    hass, freezer
+):
+    """Require confirmation and keep cleanup confined to selected Wayne history."""
+    moment = _local_datetime(8)
+    freezer.move_to(moment)
+    entry = await _setup(hass, daily_feed_time="10:30:00")
+    tracker = entry.runtime_data
+    await tracker.async_dashboard_action(
+        "experiment_start", {"name": "Ratios", "a": "Small", "b": "Large"}
+    )
+    await tracker.async_log_feed([10, 20, 20], "a", moment.isoformat())
+    await tracker.async_dashboard_action(
+        "rate", {"feed": moment.isoformat(), "rating": "good"}
+    )
+    later = moment + timedelta(minutes=1)
+    await _advance(hass, freezer, later)
+    await tracker.async_log_feed()
+
+    form = await hass.config_entries.options.async_init(entry.entry_id)
+    flow = form["flow_id"]
+
+    async def step(**data):
+        return await hass.config_entries.options.async_configure(flow, data)
+
+    assert (await step(next_step_id="history"))["step_id"] == "history"
+    assert (await step(next_step_id="history_category"))[
+        "step_id"
+    ] == "history_category"
+    records = await step(category="experiments")
+    assert records["description_placeholders"]["count"] == "1"
+    assert (await step(records=[moment.isoformat()]))["step_id"] == "confirm_history"
+    unconfirmed = await step(confirm=False)
+    assert unconfirmed["errors"] == {"confirm": "confirmation_required"}
+    assert tracker.dashboard_data()["active_experiment"] == moment.isoformat()
+    assert (await step(confirm=True))["step_id"] == "history"
+    assert tracker.dashboard_data()["experiments"] == {}
+    first = tracker.history_records("feeds")[moment.isoformat()]
+    assert first["rating"] == "good"
+    assert first["ratio"] == "1:2:2"
+    assert "experiment" not in first and "variant" not in first
+
+    await step(next_step_id="history_category")
+    records = await step(category="feeds")
+    assert records["description_placeholders"]["count"] == "2"
+    await step(records=[moment.isoformat()])
+    await step(confirm=True)
+    assert list(tracker.history_records("feeds")) == [later.isoformat()]
+    assert not tracker.history_records("ratings")
+    assert entry.data["daily_feed_time"] == "10:30:00"
+
+    calls = async_mock_service(hass, "recorder", "purge_entities")
+    temp_id = _entity(hass, entry, "sensor", "pantry_temperature")
+    assert (await step(next_step_id="recorded_history"))[
+        "step_id"
+    ] == "recorded_history"
+    assert (await step(entities=[temp_id], keep_days=7, statistics=True))[
+        "step_id"
+    ] == "confirm_recorded"
+    assert not calls
+    with patch(
+        "custom_components.wayne_sourdough.history.get_instance"
+    ) as get_recorder:
+        assert (await step(confirm=True))["step_id"] == "history"
+        get_recorder.return_value.async_clear_statistics.assert_called_once_with(
+            [temp_id]
+        )
+    assert len(calls) == 1
+    assert calls[0].data == {"entity_id": [temp_id], "keep_days": 7}
+
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert list(entry.runtime_data.history_records("feeds")) == [later.isoformat()]
+    assert entry.runtime_data.history_records("experiments") == {}
 
 
 async def test_empty_setup_and_feeding_survive_reload(hass, freezer):

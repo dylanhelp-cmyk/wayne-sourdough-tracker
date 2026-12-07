@@ -17,8 +17,15 @@ Wayne is a Home Assistant integration for a pantry sourdough starter. Log a feed
 - Use **Feeding** to record different amounts, run experiments, and rate recent feedings **Good**, **Average**, or **Poor**. The comparison groups rated feeds by weight ratio and pantry temperature at feeding. Feeds need both values to appear in the comparison.
 - Use **Bake plan** to work back from dough-mixing time. Wayne splits the starter needed for the recipe and the amount to keep into a feed based on the ratio. The rise and fridge lead times are editable estimates.
 - Place a Home Assistant temperature sensor near the jar. The adjustable pantry target starts at 24–27 °C. Wayne shows a reading outside the target immediately and records a warning once it remains too warm or too cool for an hour. A brief excursion or a missing reading resets an unconfirmed warning. The 48-hour graph uses Home Assistant's Recorder and needs the Wayne temperature entity included in history.
+- The graph shows a 30-minute average. Hover or tap to inspect the original readings. Wayne uses the original readings for temperature alerts.
 - On the phone, sign in to the same Home Assistant server in the Companion app and allow notifications. Then choose the phone in Wayne's settings. To test the link manually, use the phone's `notify.mobile_app_…` action in **Developer tools → Actions** with a test message and set `url` (iOS) and `clickAction` (Android) to `/wayne-sourdough/monitor` in the notification data. The phone needs an available connection to Home Assistant when opening the link.
 - Feeding and warning logs are kept in Home Assistant across restarts and updates. Removing the integration deletes its saved feeding and warning logs.
+
+### Manage Wayne’s history
+
+On Wayne’s device page, open **Configuration**, then select **Configure** and **Manage history**. Home Assistant administrators can review retained feedings, rise ratings, temperature warnings, experiments, the current bake plan, and the usual feed amounts. Select individual records or several at a time, then confirm the permanent deletion.
+
+**Temperature readings and recorded activity** links to Home Assistant History. It can clear Recorder history for individual Wayne entities, with an option to keep a number of recent days and an option to clear their stored statistics. The original pantry sensor keeps its own history.
 
 Wayne is an unofficial fan project. The mascot is an original illustration inspired by *Letterkenny*.
 

@@ -23,6 +23,7 @@ class WayneEntity(Entity):
             name=DEVICE_NAME,
             model="Sourdough starter",
             manufacturer="Wayne Sourdough Tracker",
+            configuration_url=f"homeassistant://config/integrations/integration/{DOMAIN}",
         )
 
     async def async_added_to_hass(self) -> None:

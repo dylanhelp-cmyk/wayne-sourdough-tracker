@@ -214,15 +214,18 @@ class WayneTracker:
         """Return whether the starter is stored in the fridge."""
         return bool(self._saved.get("fridge_since"))
 
+    def _feed_records(self) -> dict[str, dict]:
+        details = self._saved.get("feed_details", {})
+        return {
+            stamp: {"time": stamp, **details.get(stamp, {})}
+            for stamp in reversed(self._saved["feeds"])
+        }
+
     @callback
     def dashboard_data(self) -> dict:
         """Return the full dashboard data outside the recorder state."""
-        details = self._saved.get("feed_details", {})
-        timestamps = self._saved["feeds"]
         preset = self._saved.get("preset")
-        records = [
-            {"time": stamp, **details.get(stamp, {})} for stamp in reversed(timestamps)
-        ]
+        records = list(self._feed_records().values())
         return {
             "feeds": records[:30],
             "comparison": compare_rises(records),
@@ -233,6 +236,96 @@ class WayneTracker:
             "plan": self._saved.get("plan"),
             "mode": "fridge" if self.in_fridge else "pantry",
         }
+
+    @callback
+    def history_records(self, kind: str) -> dict[str, dict]:
+        """Return retained records with stable identifiers for the options flow."""
+        if kind == "feeds":
+            return self._feed_records()
+        if kind == "ratings":
+            return {
+                stamp: record
+                for stamp, record in self._feed_records().items()
+                if record.get("rating")
+            }
+        if kind == "warnings":
+            return {entry["time"]: entry for entry in reversed(self._saved["warnings"])}
+        if kind == "experiments":
+            active = self._saved.get("active_experiment")
+            return {
+                stamp: {**entry, "active": stamp == active}
+                for stamp, entry in reversed(self._saved.get("experiments", {}).items())
+            }
+        if kind == "plan" and (plan := self._saved.get("plan")):
+            return {plan["mix_at"]: plan}
+        if kind == "preset" and (amounts := self._saved.get("preset")):
+            return {"preset": {"amounts": amounts, "ratio": feed_ratio(amounts)}}
+        return {}
+
+    async def async_delete_history(self, kind: str, selected: dict[str, dict]) -> None:
+        """Delete only the reviewed records, then refresh Wayne's live summary."""
+        async with self._lock:
+            self._require_open()
+            current = self.history_records(kind)
+            if not selected or any(
+                current.get(key) != value for key, value in selected.items()
+            ):
+                raise HomeAssistantError(
+                    "Wayne’s history changed. Review your selection again."
+                )
+            details = self._saved.get("feed_details", {})
+            if kind == "feeds":
+                changes = {
+                    "feeds": [
+                        stamp for stamp in self._saved["feeds"] if stamp not in selected
+                    ],
+                    "feed_details": {
+                        stamp: value
+                        for stamp, value in details.items()
+                        if stamp not in selected
+                    },
+                }
+            elif kind == "ratings":
+                remaining = dict(details)
+                for stamp in selected:
+                    remaining[stamp] = {
+                        key: val
+                        for key, val in details[stamp].items()
+                        if key != "rating"
+                    }
+                changes = {"feed_details": remaining}
+            elif kind == "warnings":
+                changes = {
+                    "warnings": [
+                        entry
+                        for entry in self._saved["warnings"]
+                        if entry["time"] not in selected
+                    ]
+                }
+            elif kind == "experiments":
+                changes = {
+                    "experiments": {
+                        stamp: value
+                        for stamp, value in self._saved["experiments"].items()
+                        if stamp not in selected
+                    },
+                    "feed_details": {
+                        stamp: {
+                            key: val
+                            for key, val in value.items()
+                            if key not in ("experiment", "variant")
+                        }
+                        if value.get("experiment") in selected
+                        else value
+                        for stamp, value in details.items()
+                    },
+                }
+                if self._saved.get("active_experiment") in selected:
+                    changes["active_experiment"] = None
+            else:
+                changes = {kind: None}
+            await self._async_save_dashboard(**changes)
+            self._publish(dt_util.utcnow())
 
     async def async_dashboard_action(self, action: str, data: dict) -> None:
         """Apply a validated dashboard change and publish its result."""
