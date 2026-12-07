@@ -23,7 +23,7 @@ Wayne is a Home Assistant integration for a pantry sourdough starter. Log a feed
 
 ### Manage Wayne’s history
 
-On Wayne’s device page, open **Configuration**, then select **Configure** and **Manage history**. Home Assistant administrators can review retained feedings, rise ratings, temperature warnings, experiments, the current bake plan, and the usual feed amounts. Select individual records or several at a time, then confirm the permanent deletion.
+On Wayne’s device page, follow the **Wayne Sourdough Tracker** link in **Device info**, then select **Configure** and **Manage history**. Home Assistant administrators can review retained feedings, rise ratings, temperature warnings, experiments, the current bake plan, and the usual feed amounts. Select individual records or several at a time, then confirm the permanent deletion.
 
 **Temperature readings and recorded activity** links to Home Assistant History. It can clear Recorder history for individual Wayne entities, with an option to keep a number of recent days and an option to clear their stored statistics. The original pantry sensor keeps its own history.
 

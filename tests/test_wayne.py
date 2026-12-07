@@ -93,6 +93,7 @@ async def test_history_options_delete_selected_records_and_scope_recorder(
     ] == "history_category"
     records = await step(category="experiments")
     assert records["description_placeholders"]["count"] == "1"
+    assert records["data_schema"]({}) == {"records": []}
     assert (await step(records=[moment.isoformat()]))["step_id"] == "confirm_history"
     unconfirmed = await step(confirm=False)
     assert unconfirmed["errors"] == {"confirm": "confirmation_required"}
@@ -115,9 +116,9 @@ async def test_history_options_delete_selected_records_and_scope_recorder(
 
     calls = async_mock_service(hass, "recorder", "purge_entities")
     temp_id = _entity(hass, entry, "sensor", "pantry_temperature")
-    assert (await step(next_step_id="recorded_history"))[
-        "step_id"
-    ] == "recorded_history"
+    recorded = await step(next_step_id="recorded_history")
+    assert recorded["step_id"] == "recorded_history"
+    assert recorded["data_schema"]({})["entities"] == []
     assert (await step(entities=[temp_id], keep_days=7, statistics=True))[
         "step_id"
     ] == "confirm_recorded"

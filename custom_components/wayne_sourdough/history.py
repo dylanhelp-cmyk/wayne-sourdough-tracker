@@ -117,7 +117,9 @@ class WayneHistoryFlow(config_entries.OptionsFlow):
             return await self.async_step_history_records()
         return self.async_show_form(
             step_id="history_category",
-            data_schema=vol.Schema({vol.Required("category"): _select(_CATEGORIES)}),
+            data_schema=vol.Schema(
+                {vol.Required("category", default="feeds"): _select(_CATEGORIES)}
+            ),
         )
 
     async def async_step_history_records(
@@ -150,7 +152,7 @@ class WayneHistoryFlow(config_entries.OptionsFlow):
         return self.async_show_form(
             step_id="history_records",
             data_schema=vol.Schema(
-                {vol.Required("records"): _select(choices, multiple=True)}
+                {vol.Required("records", default=[]): _select(choices, multiple=True)}
             ),
             description_placeholders={"category": title, "count": str(len(choices))},
             errors=errors,
@@ -232,7 +234,9 @@ class WayneHistoryFlow(config_entries.OptionsFlow):
             step_id="recorded_history",
             data_schema=vol.Schema(
                 {
-                    vol.Required("entities"): _select(entities, multiple=True),
+                    vol.Required("entities", default=[]): _select(
+                        entities, multiple=True
+                    ),
                     vol.Required("keep_days", default=0): selector.NumberSelector(
                         selector.NumberSelectorConfig(
                             min=0,
