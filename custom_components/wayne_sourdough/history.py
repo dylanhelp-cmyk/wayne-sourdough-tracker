@@ -14,9 +14,9 @@ from .const import DOMAIN
 
 _CATEGORIES = {
     "feeds": "Feedings",
-    "ratings": "Rise ratings",
+    "ratings": "Archived rise ratings",
     "measurements": "Rise measurements",
-    "manual_temperatures": "Manual pantry readings",
+    "manual_temperatures": "Archived manual pantry readings",
     "warnings": "Temperature warnings",
     "experiments": "Feeding experiments",
     "plan": "Saved bake plan",
@@ -71,7 +71,7 @@ def _record_label(kind: str, stamp: str, record: dict, experiments: dict) -> str
         variant := record.get("variant")
     ):
         parts.append(f"{experiment['name']} / {experiment[variant]}")
-    if rating := record.get("rating"):
+    if kind == "ratings" and (rating := record.get("rating")):
         parts.append(f"{rating.capitalize()} rise")
     if (start := record.get("height_start_mm")) is not None:
         if (finish := record.get("height_finish_mm")) is not None:
@@ -122,10 +122,17 @@ class WayneHistoryFlow(config_entries.OptionsFlow):
         if user_input is not None:
             self._kind = user_input["category"]
             return await self.async_step_history_records()
+        tracker = self.config_entry.runtime_data
+        choices = {
+            key: label
+            for key, label in _CATEGORIES.items()
+            if key not in ("ratings", "manual_temperatures")
+            or tracker.history_records(key)
+        }
         return self.async_show_form(
             step_id="history_category",
             data_schema=vol.Schema(
-                {vol.Required("category", default="feeds"): _select(_CATEGORIES)}
+                {vol.Required("category", default="feeds"): _select(choices)}
             ),
         )
 

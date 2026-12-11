@@ -52,7 +52,6 @@ export const dashboardMarkup = `
             <h2>Recent temperature warnings</h2>
             <ul class="warning-list entry-list"></ul>
           </section>
-          <div class="care-tools" data-tools="temperature"></div>
         </div>
       </div>
     </section>
@@ -61,6 +60,7 @@ export const dashboardMarkup = `
       <section class="dashboard-panel feed-history">
         <h2>Recent feedings</h2><ul class="feed-list entry-list"></ul>
       </section>
+      <div class="care-tools tools-grid" data-tools="experiments"></div>
     </section>
     <section id="panel-bake" class="dashboard-pane" role="tabpanel" aria-labelledby="tab-bake" hidden>
       <div class="care-tools tools-grid" data-tools="bake"></div>
@@ -76,7 +76,7 @@ export const dashboardStyles = `
     --wayne-sheet: #f1e8da; --wayne-line: #d9cbbc; --wayne-action: #704225;
     --wayne-action-text: #fffaf2; --wayne-focus: #285f51; --wayne-selected: #e4ecdf;
     --wayne-selected-ink: #234638;
-    --wayne-plot-rise: #744ba1; --wayne-feed-starter: #826858; --wayne-feed-flour: #b67034; --wayne-feed-water: #427893;
+    --wayne-plot-rise: #744ba1; --wayne-feed-starter: #784a40; --wayne-feed-flour: #c58a38; --wayne-feed-water: #427893;
     box-sizing: border-box; container-type: inline-size; width: min(100%, 90rem);
     padding: clamp(0.6rem, 2.4vw, 2rem); margin: 0 auto;
     font-size: 1rem; line-height: 1.45; color: var(--wayne-ink);
@@ -187,7 +187,14 @@ export const dashboardStyles = `
   .wayne-dashboard .entry-list li { padding: 0.42em 0; font-size: 0.85em; overflow-wrap: anywhere; }
   .wayne-dashboard .entry-list li + li { border-top: 1px solid var(--wayne-line); }
   .wayne-dashboard .warning-list { max-height: 13em; overflow: auto; }
-  .wayne-dashboard .feed-history { margin-top: clamp(0.6rem, 1.6cqi, 1.15rem); }
+  .wayne-dashboard #panel-feeding { display: grid; gap: clamp(0.6rem, 1.6cqi, 1.15rem); }
+  .wayne-dashboard #panel-feeding .tools-grid { align-items: stretch; }
+  .wayne-dashboard #panel-feeding .dashboard-panel > h2 { margin-bottom: 0.65em; }
+  .wayne-dashboard #panel-feeding .feed-list { max-height: 18em; overflow: auto; }
+  .wayne-dashboard .feed-list li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .2em .8em; padding: .65em 0; }
+  .wayne-dashboard .history-details { grid-column: 1 / -1; color: var(--wayne-muted); }
+  .wayne-dashboard .history-rise { color: var(--wayne-plot-rise); font-weight: 650; }
+  .wayne-dashboard #panel-feeding .form-pair, .wayne-dashboard #panel-feeding .form-row { align-items: end; }
   .wayne-dashboard .dashboard-message {
     margin: 0.5em 0; padding: 0.55em 0.85em; border-radius: 0.65em;
     background: var(--wayne-surface); color: var(--wayne-ink); border: 1px solid var(--wayne-line);

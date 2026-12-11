@@ -75,7 +75,8 @@ async def test_history_options_delete_selected_records_and_scope_recorder(
     )
     await tracker.async_log_feed([10, 20, 20], "a", moment.isoformat())
     await tracker.async_dashboard_action(
-        "rate", {"feed": moment.isoformat(), "rating": "good"}
+        "measure_rise",
+        {"feed": moment.isoformat(), "height_start_mm": 15, "height_finish_mm": 35},
     )
     later = moment + timedelta(minutes=1)
     await _advance(hass, freezer, later)
@@ -101,7 +102,7 @@ async def test_history_options_delete_selected_records_and_scope_recorder(
     assert (await step(confirm=True))["step_id"] == "history"
     assert tracker.dashboard_data()["experiments"] == {}
     first = tracker.history_records("feeds")[moment.isoformat()]
-    assert first["rating"] == "good"
+    assert first["rise_mm"] == 20
     assert first["ratio"] == "1:2:2"
     assert "experiment" not in first and "variant" not in first
 
@@ -111,7 +112,7 @@ async def test_history_options_delete_selected_records_and_scope_recorder(
     await step(records=[moment.isoformat()])
     await step(confirm=True)
     assert list(tracker.history_records("feeds")) == [later.isoformat()]
-    assert not tracker.history_records("ratings")
+    assert not tracker.history_records("measurements")
     assert entry.data["daily_feed_time"] == "10:30:00"
 
     calls = async_mock_service(hass, "recorder", "purge_entities")
@@ -276,7 +277,7 @@ async def _dashboard_command(client, command, **values):
 async def test_rise_experiments_and_legacy_feeds(
     hass, hass_ws_client, hass_storage, freezer
 ):
-    """Old feed timestamps survive and rated feeds compare by ratio and temperature."""
+    """Archived logs survive and only measured feeds compare by ratio and temperature."""
     client = await hass_ws_client()
     start = _local_datetime(8)
     freezer.move_to(start)
@@ -290,6 +291,8 @@ async def test_rise_experiments_and_legacy_feeds(
         "data": {
             "started": legacy,
             "feeds": [legacy],
+            "feed_details": {legacy: {"rating": "good"}},
+            "manual_temperatures": {legacy: 24},
             "warnings": [],
             "active_warning": None,
             "reminder_day": None,
@@ -300,8 +303,16 @@ async def test_rise_experiments_and_legacy_feeds(
     await hass.async_block_till_done()
     initial = await _dashboard_command(client, "dashboard")
     assert initial["feeds"] == [{"time": legacy}]
+    assert initial["comparison"] == {"groups": [], "incomplete": 0}
+    assert "manual_temperatures" not in initial
+    tracker = entry.runtime_data
+    assert tracker.history_records("ratings")[legacy]["rating"] == "good"
+    assert tracker.history_records("manual_temperatures")[legacy]["celsius"] == 24
     await _dashboard_command(
-        client, "change", action="rate", data={"feed": legacy, "rating": "average"}
+        client,
+        "change",
+        action="measure_rise",
+        data={"feed": legacy, "height_start_mm": 25, "height_finish_mm": 20},
     )
     await _dashboard_command(
         client, "change", action="preset", data={"amounts": [15, 30, 30]}
@@ -331,10 +342,11 @@ async def test_rise_experiments_and_legacy_feeds(
     await _dashboard_command(
         client,
         "change",
-        action="rate",
+        action="measure_rise",
         data={
             "feed": start.isoformat(),
-            "rating": "good",
+            "height_start_mm": 10,
+            "height_finish_mm": 45,
         },
     )
     await _dashboard_command(
@@ -343,7 +355,7 @@ async def test_rise_experiments_and_legacy_feeds(
     after = await _dashboard_command(client, "dashboard")
     assert after["preset_ratio"] == "1:2:2"
     assert after["active_experiment"] is None
-    assert after["feeds"][0]["rating"] == "good"
+    assert after["feeds"][0]["rise_mm"] == 35
     assert after["comparison"] == {
         "groups": [
             {
@@ -351,11 +363,8 @@ async def test_rise_experiments_and_legacy_feeds(
                 "variant": "a",
                 "ratio": "1:2:2",
                 "band": 24,
-                "good": 1,
-                "average": 0,
-                "poor": 0,
-                "measured": 0,
-                "rise_total_mm": 0,
+                "measured": 1,
+                "rise_total_mm": 35,
             }
         ],
         "incomplete": 1,
@@ -392,7 +401,7 @@ async def test_backdated_feeds_and_measurements(hass, hass_ws_client, freezer):
         .replace(tzinfo=None)
         .isoformat(timespec="minutes")
     )
-    await change("log_past", at=local, amounts=[10, 20, 20], celsius=24.5)
+    await change("log_past", at=local, amounts=[10, 20, 20])
     await change("log_past", at=(earlier - timedelta(days=1)).isoformat())
     for invalid_at in (local, (started + timedelta(hours=1)).isoformat()):
         await client.send_json_auto_id(
@@ -409,23 +418,25 @@ async def test_backdated_feeds_and_measurements(hass, hass_ws_client, freezer):
     pending = (await _dashboard_command(client, "dashboard"))["feeds"][1]
     assert pending["height_start_mm"] == 25 and "rise_mm" not in pending
     await change("measure_rise", feed=feed, height_start_mm=25, height_finish_mm=67.5)
-    await change("rate", feed=feed, rating="good")
-    await change("log_temperature", at=local, celsius=35.1)
+    for action, payload in (
+        ("rate", {"feed": feed, "rating": "good"}),
+        ("log_temperature", {"at": local, "celsius": 35.1}),
+        (
+            "log_past",
+            {"at": (earlier - timedelta(days=3)).isoformat(), "celsius": 24.5},
+        ),
+    ):
+        await client.send_json_auto_id(
+            {"type": f"{DOMAIN}/change", "action": action, "data": payload}
+        )
+        assert not (await client.receive_json())["success"]
 
     data = await _dashboard_command(client, "dashboard")
     assert data["feeds"][0]["time"] == started.isoformat()
     assert data["feeds"][1]["rise_mm"] == 42.5
-    assert data["feeds"][1]["rating"] == "good"
+    assert data["feeds"][1]["celsius"] is None
     assert data["feeds"][2]["amounts"] is None and data["feeds"][2]["celsius"] is None
-    assert data["manual_temperatures"] == [{"time": feed, "celsius": 35.1}]
-    row = data["comparison"]["groups"][0]
-    assert (
-        row["ratio"],
-        row["band"],
-        row["good"],
-        row["measured"],
-        row["rise_total_mm"],
-    ) == ("1:2:2", 24, 1, 1, 42.5)
+    assert data["comparison"] == {"groups": [], "incomplete": 1}
     status = hass.states.get(_entity(hass, entry, "sensor", "status"))
     assert status.attributes["last_feed"] == started.isoformat()
     assert status.attributes["last_measured_rise_mm"] == 42.5
@@ -436,18 +447,12 @@ async def test_backdated_feeds_and_measurements(hass, hass_ws_client, freezer):
     await hass.async_block_till_done()
     tracker = entry.runtime_data
     assert tracker.history_records("measurements")[feed]["rise_mm"] == 42.5
-    assert tracker.history_records("manual_temperatures")[feed]["celsius"] == 35.1
     await tracker.async_delete_history(
         "measurements", tracker.history_records("measurements")
     )
-    await tracker.async_delete_history(
-        "manual_temperatures", tracker.history_records("manual_temperatures")
-    )
     updated = await _dashboard_command(client, "dashboard")
     assert "height_start_mm" not in updated["feeds"][1]
-    assert (
-        updated["feeds"][1]["rating"] == "good" and updated["manual_temperatures"] == []
-    )
+    assert "rating" not in updated["feeds"][1] and "manual_temperatures" not in updated
     await client.close()
 
 

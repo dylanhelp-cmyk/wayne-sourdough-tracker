@@ -1,6 +1,6 @@
-import { dashboardMarkup, dashboardStyles } from "./wayne-dashboard.js?v=0.5.1";
-import { renderTools, riseLabel, toolsStyles } from "./wayne-tools.js?v=0.5.1";
-import "./wayne-temperature-graph.js?v=0.5.1";
+import { dashboardMarkup, dashboardStyles } from "./wayne-dashboard.js?v=0.6.0";
+import { renderTools, riseLabel, toolsStyles } from "./wayne-tools.js?v=0.6.0";
+import "./wayne-temperature-graph.js?v=0.6.0";
 
 const cardType = "wayne-sourdough-card";
 const defaults = {
@@ -267,10 +267,7 @@ class WayneCard extends HTMLElement {
     this._text(".next-feed", dateLabel(status.next_feed, this._hass));
     if (this._compact) {
       this._text(".last-ratio", status.last_ratio ?? "—");
-      const measuredIsLatest = status.last_measured_rise_mm != null &&
-        (!status.last_rise_feed || status.last_measured_rise_feed >= status.last_rise_feed);
-      this._text(".last-rise", measuredIsLatest ? riseLabel(status.last_measured_rise_mm) : status.last_rise
-        ? status.last_rise[0].toUpperCase() + status.last_rise.slice(1) : "—");
+      this._text(".last-rise", status.last_measured_rise_mm == null ? "—" : riseLabel(status.last_measured_rise_mm));
       return;
     }
     this._text(".feed-label", fridge && status.feeding !== "on_track" ? "Fridge feed due" : "Next scheduled feed");
@@ -299,15 +296,16 @@ class WayneCard extends HTMLElement {
     this.shadowRoot.querySelector(".notifications").hidden = status.notifications === "ready";
     const button = this._hass.states[this._config.feed_button];
     this._button.disabled = this._logging || !button || button.state === "unavailable";
-    const richer = this._toolsData?.feeds;
-    const entries = richer?.slice(0, 30).map((entry) => {
-      const measured = entry.amounts?.map((grams) => `${grams} g`).join(" / ");
-      const temp = entry.celsius == null ? "" : `${entry.celsius} °C`;
-      const rise = entry.rise_mm == null ? undefined : `${riseLabel(entry.rise_mm)} rise`;
-      return [dateLabel(entry.time, this._hass), entry.ratio, measured, temp, rise, entry.rating]
-        .filter(Boolean).join(" · ");
-    }) ?? (status.recent_feedings ?? []).map((entry) => dateLabel(entry, this._hass));
-    this._list(".feed-list", entries, "No feedings yet");
+    const feeds = this._toolsData?.feeds ?? (status.recent_feedings ?? []).map((time) => ({time}));
+    const rows = feeds.slice(0, 30).map((entry) => {
+      const amounts = entry.amounts?.map((grams, index) => `${grams} g ${["starter", "flour", "water"][index]}`).join(" · ");
+      return {
+        time: dateLabel(entry.time, this._hass),
+        details: [entry.ratio, amounts, entry.celsius == null ? "" : `${entry.celsius} °C`].filter(Boolean).join(" · "),
+        rise: entry.rise_mm != null ? `${riseLabel(entry.rise_mm)} rise` : entry.height_start_mm != null ? `${entry.height_start_mm} mm start` : "",
+      };
+    });
+    this._list(".feed-list", rows, "No feedings yet");
     this._list(".warning-list", (status.recent_warnings ?? []).map((warning) => {
       const label = warning.side === "warm" ? "Too warm" : "Too cool";
       return `${dateLabel(warning.time, this._hass)} · ${label} (${warning.celsius} °C)`;
@@ -379,7 +377,24 @@ class WayneCard extends HTMLElement {
     list.dataset.entries = signature;
     list.replaceChildren(...items.map((entry) => {
       const item = document.createElement("li");
-      item.textContent = entry;
+      if (typeof entry === "string") item.textContent = entry;
+      else {
+        const time = document.createElement("strong");
+        time.textContent = entry.time;
+        item.append(time);
+        if (entry.rise) {
+          const rise = document.createElement("span");
+          rise.className = "history-rise";
+          rise.textContent = entry.rise;
+          item.append(rise);
+        }
+        if (entry.details) {
+          const details = document.createElement("span");
+          details.className = "history-details";
+          details.textContent = entry.details;
+          item.append(details);
+        }
+      }
       return item;
     }));
   }

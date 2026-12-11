@@ -45,7 +45,6 @@ _WARNING_AFTER = timedelta(hours=1)
 _RETRY_AFTER = timedelta(minutes=5)
 _MAX_FEEDS = 1024
 _MAX_WARNINGS = 100
-_MAX_MANUAL_TEMPERATURES = 1024
 
 
 def _past_time(value: str, now: datetime) -> datetime:
@@ -191,7 +190,6 @@ class WayneTracker:
         expected_experiment: str = "",
         *,
         at: str | None = None,
-        temperature: float | None = None,
     ) -> None:
         """Save a new feeding before acknowledging the button press."""
         async with self._lock:
@@ -227,13 +225,9 @@ class WayneTracker:
             details = {
                 "amounts": selected,
                 "ratio": feed_ratio(selected) if selected else None,
-                "celsius": temperature
-                if at is not None
-                else (
-                    round(self.temperature, 1)
-                    if self.temperature is not None and not self.in_fridge
-                    else None
-                ),
+                "celsius": round(self.temperature, 1)
+                if at is None and self.temperature is not None and not self.in_fridge
+                else None,
             }
             if at is None:
                 details["mode"] = "fridge" if self.in_fridge else "pantry"
@@ -275,11 +269,10 @@ class WayneTracker:
         """Return the full dashboard data outside the recorder state."""
         preset = self._saved.get("preset")
         records = list(self._feed_records().values())
+        for record in records:
+            record.pop("rating", None)
         return {
             "feeds": records,
-            "manual_temperatures": list(
-                self.history_records("manual_temperatures").values()
-            ),
             "comparison": compare_rises(records),
             "preset": preset,
             "preset_ratio": feed_ratio(preset) if preset else None,
@@ -410,7 +403,7 @@ class WayneTracker:
             self._require_open()
             now = dt_util.utcnow()
             changes = {}
-            if action in ("rate", "measure_rise"):
+            if action == "measure_rise":
                 stamp = data["feed"]
                 if stamp not in self._saved["feeds"]:
                     raise HomeAssistantError(
@@ -418,28 +411,11 @@ class WayneTracker:
                     )
                 details = self._saved.get("feed_details", {})
                 updated = dict(details.get(stamp, {}))
-                if action == "rate":
-                    updated["rating"] = data["rating"]
-                else:
-                    updated["height_start_mm"] = data["height_start_mm"]
-                    updated["height_finish_mm"] = data.get("height_finish_mm")
+                updated["height_start_mm"] = data["height_start_mm"]
+                updated["height_finish_mm"] = data.get("height_finish_mm")
                 changes["feed_details"] = {
                     **details,
                     stamp: updated,
-                }
-            elif action == "log_temperature":
-                stamp = _past_time(data["at"], now).isoformat()
-                temperatures = {
-                    **self._saved.get("manual_temperatures", {}),
-                    stamp: data["celsius"],
-                }
-                retained = sorted(temperatures)[-_MAX_MANUAL_TEMPERATURES:]
-                if stamp not in retained:
-                    raise HomeAssistantError(
-                        "That date is older than Wayne's retained temperature notes."
-                    )
-                changes["manual_temperatures"] = {
-                    key: temperatures[key] for key in retained
                 }
             elif action == "preset":
                 changes["preset"] = data.get("amounts")
@@ -688,14 +664,6 @@ class WayneTracker:
             self.mood = "neutral"
         details = self._saved.get("feed_details", {})
         latest = details.get(feeds[-1], {}) if feeds else {}
-        latest_rating = next(
-            (
-                (stamp, details[stamp]["rating"])
-                for stamp in reversed(feeds)
-                if details.get(stamp, {}).get("rating")
-            ),
-            None,
-        )
         measured = next(
             (
                 (stamp, details[stamp])
@@ -717,8 +685,6 @@ class WayneTracker:
             "notifications": "ready" if self._phone_ready else "pending",
             "mode": "fridge" if self.in_fridge else "pantry",
             "last_ratio": latest.get("ratio"),
-            "last_rise": latest_rating[1] if latest_rating else None,
-            "last_rise_feed": latest_rating[0] if latest_rating else None,
             "last_measured_rise_feed": measured[0] if measured else None,
             "last_measured_rise_mm": round(
                 measured[1]["height_finish_mm"] - measured[1]["height_start_mm"], 1

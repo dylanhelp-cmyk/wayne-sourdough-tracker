@@ -40,9 +40,6 @@ def _finite(value: float) -> float:
 
 _NUMBER = vol.All(vol.Coerce(float), _finite)
 _HEIGHT = vol.All(_NUMBER, vol.Range(min=0, max=2000), lambda value: round(value, 1))
-_TEMPERATURE = vol.All(
-    _NUMBER, vol.Range(min=-50, max=100), lambda value: round(value, 1)
-)
 _AMOUNTS = vol.All(
     [vol.All(_NUMBER, vol.Range(min=0.1, max=5000), lambda amount: round(amount, 1))],
     vol.Length(min=3, max=3),
@@ -59,16 +56,6 @@ _ACTIONS = {
         {
             vol.Required("at"): str,
             vol.Optional("amounts"): _AMOUNTS,
-            vol.Optional("celsius"): _TEMPERATURE,
-        }
-    ),
-    "log_temperature": vol.Schema(
-        {vol.Required("at"): str, vol.Required("celsius"): _TEMPERATURE}
-    ),
-    "rate": vol.Schema(
-        {
-            vol.Required("feed"): str,
-            vol.Required("rating"): vol.In(("good", "average", "poor")),
         }
     ),
     "measure_rise": vol.Schema(
@@ -205,9 +192,7 @@ async def _async_change(
             data["amounts"], data["variant"], data["experiment"]
         )
     elif action == "log_past":
-        await tracker.async_log_feed(
-            data.get("amounts"), at=data["at"], temperature=data.get("celsius")
-        )
+        await tracker.async_log_feed(data.get("amounts"), at=data["at"])
     else:
         await tracker.async_dashboard_action(action, data)
     connection.send_result(msg["id"])

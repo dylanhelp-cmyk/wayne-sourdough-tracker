@@ -136,13 +136,12 @@ def build_plan(
 
 
 def compare_rises(records: list[dict]) -> dict:
-    """Group ratings and measured rises by ratio and temperature band."""
+    """Group measured rises by ratio and temperature band."""
     groups = {}
     missing = 0
     for record in records:
-        rating = record.get("rating")
         rise = record.get("rise_mm")
-        if rating is None and rise is None:
+        if rise is None:
             continue
         if record.get("ratio") is None or record.get("celsius") is None:
             missing += 1
@@ -154,14 +153,9 @@ def compare_rises(records: list[dict]) -> dict:
             record["ratio"],
             band,
         )
-        row = groups.setdefault(
-            key, {"good": 0, "average": 0, "poor": 0, "measured": 0, "rise_total_mm": 0}
-        )
-        if rating is not None:
-            row[rating] += 1
-        if rise is not None:
-            row["measured"] += 1
-            row["rise_total_mm"] += rise
+        row = groups.setdefault(key, {"measured": 0, "rise_total_mm": 0})
+        row["measured"] += 1
+        row["rise_total_mm"] += rise
     return {
         "groups": [
             {
