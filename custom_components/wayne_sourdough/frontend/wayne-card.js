@@ -1,6 +1,6 @@
-import { dashboardMarkup, dashboardStyles } from "./wayne-dashboard.js?v=0.5.0";
-import { renderTools, riseLabel, toolsStyles } from "./wayne-tools.js?v=0.5.0";
-import "./wayne-temperature-graph.js?v=0.5.0";
+import { dashboardMarkup, dashboardStyles } from "./wayne-dashboard.js?v=0.5.1";
+import { renderTools, riseLabel, toolsStyles } from "./wayne-tools.js?v=0.5.1";
+import "./wayne-temperature-graph.js?v=0.5.1";
 
 const cardType = "wayne-sourdough-card";
 const defaults = {
@@ -198,8 +198,9 @@ class WayneCard extends HTMLElement {
       this._graph.setConfig({
         entity: this._config.temperature_entity,
         status_entity: this._config.entity,
-        title: this._config.graph_title ?? "Pantry temperature · 48 hours",
+        title: this._config.graph_title ?? "Temperature, feeding and rise",
         hours_to_show: this._config.hours_to_show ?? 48,
+        show_care_history: true,
       });
       graphSlot.hidden = false;
     } else {
@@ -275,7 +276,7 @@ class WayneCard extends HTMLElement {
     this._text(".feed-label", fridge && status.feeding !== "on_track" ? "Fridge feed due" : "Next scheduled feed");
     this._dashboard.dataset.dark = String(this._hass.themes?.darkMode === true);
     if (this._graph) {
-      this._graph.manualTemperatures = this._toolsData?.manual_temperatures;
+      this._graph.trackerHistory = this._toolsData;
       this._graph.hass = this._hass;
     }
     this._text(".range", status.minimum_celsius == null

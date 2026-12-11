@@ -13,7 +13,7 @@
           "temperature_entity": "sensor.wayne_pantry_temperature",
           "feed_button": "button.wayne_log_feeding",
           "show_temperature_graph": true,
-          "graph_title": "Pantry temperature · 48 hours",
+          "graph_title": "Temperature, feeding and rise · 48 hours",
           "hours_to_show": 48
         }
       ]

@@ -76,6 +76,7 @@ export const dashboardStyles = `
     --wayne-sheet: #f1e8da; --wayne-line: #d9cbbc; --wayne-action: #704225;
     --wayne-action-text: #fffaf2; --wayne-focus: #285f51; --wayne-selected: #e4ecdf;
     --wayne-selected-ink: #234638;
+    --wayne-plot-rise: #744ba1; --wayne-feed-starter: #826858; --wayne-feed-flour: #b67034; --wayne-feed-water: #427893;
     box-sizing: border-box; container-type: inline-size; width: min(100%, 90rem);
     padding: clamp(0.6rem, 2.4vw, 2rem); margin: 0 auto;
     font-size: 1rem; line-height: 1.45; color: var(--wayne-ink);
@@ -86,6 +87,7 @@ export const dashboardStyles = `
     --wayne-sheet: #41352a; --wayne-line: #675448; --wayne-action: #f0bc8b;
     --wayne-action-text: #342014; --wayne-focus: #b6dfc3; --wayne-selected: #394e42;
     --wayne-selected-ink: #dbf2df; color-scheme: dark;
+    --wayne-plot-rise: #d5aaff; --wayne-feed-starter: #aa9483; --wayne-feed-flour: #ecbc79; --wayne-feed-water: #70b8df;
   }
   @media (orientation: portrait) and (min-width: 1500px) {
     .wayne-dashboard { width: min(94%, 108rem); font-size: clamp(1.15rem, 1vw, 1.5rem); }
