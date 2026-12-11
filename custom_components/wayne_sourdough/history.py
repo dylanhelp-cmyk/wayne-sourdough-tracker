@@ -15,6 +15,8 @@ from .const import DOMAIN
 _CATEGORIES = {
     "feeds": "Feedings",
     "ratings": "Rise ratings",
+    "measurements": "Rise measurements",
+    "manual_temperatures": "Manual pantry readings",
     "warnings": "Temperature warnings",
     "experiments": "Feeding experiments",
     "plan": "Saved bake plan",
@@ -71,6 +73,11 @@ def _record_label(kind: str, stamp: str, record: dict, experiments: dict) -> str
         parts.append(f"{experiment['name']} / {experiment[variant]}")
     if rating := record.get("rating"):
         parts.append(f"{rating.capitalize()} rise")
+    if (start := record.get("height_start_mm")) is not None:
+        if (finish := record.get("height_finish_mm")) is not None:
+            parts.append(f"{start:g} → {finish:g} mm ({record['rise_mm']:+g} mm)")
+        else:
+            parts.append(f"Starting height {start:g} mm")
     if mode := record.get("mode"):
         parts.append(mode.capitalize())
     return " · ".join(parts)

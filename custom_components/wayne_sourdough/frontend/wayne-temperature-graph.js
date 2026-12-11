@@ -113,12 +113,14 @@ class WayneTemperatureGraph extends HTMLElement {
         .band { fill: var(--wayne-plot-limit, var(--success-color, #478767)); opacity: 0.13; }
         .limit { stroke: var(--wayne-plot-limit, var(--success-color, #478767)); stroke-width: 1.5; stroke-dasharray: 5 3; }
         .actual { fill: none; stroke: var(--wayne-plot-reading, var(--primary-color, #2775af)); stroke-width: 2; stroke-linejoin: round; }
+        .manual { fill: var(--wayne-plot-limit, var(--success-color, #478767)); stroke: var(--ha-card-background, var(--card-background-color)); stroke-width: 1; }
         .cursor { stroke: currentColor; stroke-width: 1; stroke-dasharray: 2 3; pointer-events: none; }
         p { min-height: 1.2em; margin: 0.35rem 0; color: var(--secondary-text-color); }
         ul { display: flex; flex-wrap: wrap; column-gap: 0.8rem; row-gap: 0.35rem; list-style: none; padding: 0; margin: 0.5rem 0 0; font-size: 0.85rem; }
         li { white-space: nowrap; }
         li::before { display: inline-block; content: ""; width: 0.85rem; margin-right: 0.3rem; vertical-align: middle; border-top: 2px solid var(--wayne-plot-reading, var(--primary-color, #2775af)); }
         li.target::before { border-top: 2px dashed var(--wayne-plot-limit, var(--success-color, #478767)); }
+        li.manual-key::before { width: 0.48rem; height: 0.48rem; border: 0; border-radius: 50%; background: var(--wayne-plot-limit, var(--success-color, #478767)); }
         [hidden] { display: none !important; }
       </style>
       <ha-card>
@@ -128,7 +130,7 @@ class WayneTemperatureGraph extends HTMLElement {
           <g class="plot"></g><path class="cursor" hidden></path>
         </svg>
         <ul aria-label="Graph legend">
-          <li>30 min average</li><li class="target lower"></li><li class="target upper"></li>
+          <li>30 min average</li><li class="target lower"></li><li class="target upper"></li><li class="manual-key" hidden>Manual readings</li>
         </ul>
       </ha-card>`;
     this._svg = this.shadowRoot.querySelector("svg");
@@ -156,6 +158,13 @@ class WayneTemperatureGraph extends HTMLElement {
     this._hass = hass;
     if (!previous || (previous.connected === false && hass.connected)) this._refresh();
     this._render();
+  }
+
+  set manualTemperatures(readings) {
+    if (readings !== this._manualTemperatures) {
+      this._manualTemperatures = readings;
+      this._key = undefined;
+    }
   }
 
   connectedCallback() {
@@ -215,7 +224,11 @@ class WayneTemperatureGraph extends HTMLElement {
     const end = Date.now();
     const start = end - this._config.hours_to_show * hour;
     this._points = temperatureHistory(this._records, current, start, end, unit);
+    this._manualPoints = (this._manualTemperatures ?? []).map(({time, celsius}) =>
+      [Date.parse(time), convert(celsius, "°C", unit)]).filter(([at, value]) =>
+      at >= start && at <= end && Number.isFinite(value));
     const values = this._points.map(([, value]) => value).filter((value) => value !== null);
+    values.push(...this._manualPoints.map(([, value]) => value));
     const hasTargets = lower !== null && upper !== null;
     if (hasTargets) values.push(lower, upper);
     const floor = values.length ? Math.floor(Math.min(...values)) - 1 : 0;
@@ -242,8 +255,11 @@ class WayneTemperatureGraph extends HTMLElement {
     const targetLine = (value) => `<line class="limit" x1="${plot.left}" x2="${plot.right}" y1="${y(value)}" y2="${y(value)}"></line>`;
     const band = hasTargets ? `<rect class="band" x="${plot.left}" y="${y(upper)}" width="${plot.right - plot.left}" height="${y(lower) - y(upper)}"></rect>
       ${targetLine(lower)}${targetLine(upper)}` : "";
+    const manual = this._manualPoints.map(([at, value]) => `<circle class="manual" cx="${x(at).toFixed(2)}" cy="${y(value).toFixed(2)}" r="3"></circle>`).join("");
+    this.shadowRoot.querySelector(".manual-key").hidden = !this._manualPoints.length;
     this._svg.querySelector(".plot").innerHTML = `${grid}${band}
       <path class="actual" d="${trendPath(this._points, end, x, y)}"></path>
+      ${manual}
       <text x="${plot.left}" y="188">${Number(this._config.hours_to_show)}h ago</text>
       <text x="${(plot.left + plot.right) / 2}" y="188" text-anchor="middle">${this._config.hours_to_show / 2}h ago</text>
       <text x="${plot.right}" y="188" text-anchor="end">Now</text>`;
@@ -256,23 +272,26 @@ class WayneTemperatureGraph extends HTMLElement {
     const hasData = this._points?.some(([, value]) => value !== null);
     if (this._error) this._reading.textContent = "Temperature history could not be loaded.";
     else if (this._loading && !hasData) this._reading.textContent = "Loading temperature history…";
-    else if (!hasData) this._reading.textContent = "No temperature readings recorded.";
+    else if (!hasData) this._reading.textContent = this._manualPoints?.length ? "Manual temperature readings" : "No temperature readings recorded.";
     else this._reading.textContent = latest == null ? "Current temperature unavailable" : `Now ${this._format(latest)}`;
   }
 
   _showReading(event) {
-    if (!this._plot || !this._points?.length) return;
+    if (!this._plot || (!this._points?.length && !this._manualPoints?.length)) return;
     const bounds = this._svg.getBoundingClientRect();
     if (!bounds.width) return;
     const x = (event.clientX - bounds.left) * 354 / bounds.width;
     if (x < plot.left || x > plot.right) return this._showCurrent();
-    const time = this._plot.start + (this._plot.end - this._plot.start) * (x - plot.left) / (plot.right - plot.left);
+    const timePerColumn = (this._plot.end - this._plot.start) / (plot.right - plot.left);
+    const time = this._plot.start + timePerColumn * (x - plot.left);
+    const manual = this._manualPoints.reduce((nearest, point) => Math.abs(point[0] - time) < Math.abs((nearest?.[0] ?? Infinity) - time) ? point : nearest, null);
+    const selectedManual = manual && Math.abs(manual[0] - time) <= 5 * timePerColumn;
     const point = this._points.findLast(([at]) => at <= time);
     const formattedTime = new Intl.DateTimeFormat(this._hass.locale?.language, {
       timeZone: this._hass.config?.time_zone, weekday: "short", hour: "numeric", minute: "2-digit",
-    }).format(new Date(time));
+    }).format(new Date(selectedManual ? manual[0] : time));
     const value = point?.[1] == null ? "No reading" : this._format(point[1]);
-    this._reading.textContent = `${formattedTime} · ${value}`;
+    this._reading.textContent = selectedManual ? `${formattedTime} · ${this._format(manual[1])} (manual)` : `${formattedTime} · ${value}`;
     this._cursor.setAttribute("d", `M${x},${plot.top}V${plot.bottom}`);
     this._cursor.removeAttribute("hidden");
   }

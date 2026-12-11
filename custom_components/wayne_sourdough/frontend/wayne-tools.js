@@ -1,6 +1,10 @@
 const RATINGS = { good: "Good", average: "Average", poor: "Poor" };
 const amountLabels = ["Starter", "Flour", "Water"];
 
+export function riseLabel(value) {
+  return `${value > 0 ? "+" : ""}${Number(value.toFixed(1))} mm`;
+}
+
 export const toolsStyles = `
   .care-tools form { display: grid; gap: 0.85em; margin: 0.65em 0 0; }
   .care-tools label { display: block; min-width: 0; color: var(--wayne-ink); font-weight: 650; font-size: 0.88em; }
@@ -88,10 +92,10 @@ function form(key, label, onSubmit) {
   return { node, submit };
 }
 
-function amountsFields(values) {
+function amountsFields(values, required = true) {
   const row = element("div", undefined, "form-row");
   for (const [index, label] of amountLabels.entries()) {
-    row.append(field(`${label} (g)`, input("number", label, values?.[index], { min: 0.1, max: 5000, step: 0.1 })));
+    row.append(field(`${label} (g)`, input("number", label, values?.[index], { min: 0.1, max: 5000, step: 0.1, required })));
   }
   return row;
 }
@@ -101,16 +105,35 @@ function grams(data) {
 }
 
 function ratePanel(root, data, formatDate, change, state) {
-  const ratings = panel(root, "rise", "How was the rise?");
+  const ratings = panel(root, "rise", "Track the rise");
   if (!data.feeds.length) {
-    ratings.append(element("p", "Log a feeding to rate its rise.", "secondary"));
+    ratings.append(element("p", "Log a feeding to measure or rate its rise.", "secondary"));
     return;
   }
   const selected = data.feeds.some((item) => item.time === state.ratingFeed)
     ? state.ratingFeed : data.feeds[0].time;
   const feeds = select("rating-feed", data.feeds.map((entry) =>
-    [entry.time, [formatDate(entry.time), entry.ratio, RATINGS[entry.rating]].filter(Boolean).join(" · ")]
+    [entry.time, [formatDate(entry.time), entry.ratio, entry.rise_mm == null ? null : riseLabel(entry.rise_mm), RATINGS[entry.rating]].filter(Boolean).join(" · ")]
   ), selected);
+  const measurement = form("rise", "Save measurement", (values, button) => {
+    const finish = values.get("height_finish_mm");
+    change("measure_rise", {
+      feed: feeds.value, height_start_mm: Number(values.get("height_start_mm")),
+      ...(finish === "" ? {} : {height_finish_mm: Number(finish)}),
+    }, button);
+  });
+  const start = input("number", "height_start_mm", undefined, {min: 0, max: 2000, step: 0.1});
+  const finish = input("number", "height_finish_mm", undefined, {min: 0, max: 2000, step: 0.1, required: false});
+  const fields = element("div", undefined, "form-pair");
+  fields.append(field("Starting height (mm)", start), field("Finished height (mm)", finish));
+  const result = element("p", undefined, "secondary");
+  const preview = () => {
+    result.textContent = start.value !== "" && finish.value !== ""
+      ? `Net rise ${riseLabel(Number(finish.value) - Number(start.value))}`
+      : "Measure from the same point on the jar. You can save the starting height first.";
+  };
+  measurement.node.addEventListener("input", preview);
+  measurement.node.append(fields, result, measurement.submit);
   const actions = element("div", undefined, "actions");
   const buttons = Object.entries(RATINGS).map(([rating, label]) => {
     const button = action(label, (source) => change("rate", {feed: feeds.value, rating}, source), true);
@@ -119,14 +142,19 @@ function ratePanel(root, data, formatDate, change, state) {
     return button;
   });
   const update = () => {
-    const result = data.feeds.find((entry) => entry.time === feeds.value)?.rating;
+    const entry = data.feeds.find((entry) => entry.time === feeds.value);
     for (const button of buttons) {
-      button.setAttribute("aria-pressed", String(button.dataset.rating === result));
+      button.setAttribute("aria-pressed", String(button.dataset.rating === entry?.rating));
     }
+    start.value = entry?.height_start_mm ?? "";
+    finish.value = entry?.height_finish_mm ?? "";
+    start.dataset.savedValue = start.value;
+    finish.dataset.savedValue = finish.value;
+    preview();
   };
   feeds.addEventListener("change", () => { state.ratingFeed = feeds.value; update(); });
-  const feedPicker = field("Feeding to rate", feeds);
-  ratings.append(feedPicker, element("p", "Rate the best rise you saw.", "secondary"), actions);
+  ratings.append(field("Feeding to track", feeds), measurement.node,
+    element("p", "You can also rate the best rise you saw.", "secondary"), actions);
   update();
 }
 
@@ -144,6 +172,47 @@ function logPanel(root, data, change) {
   }
   feed.node.append(feed.submit);
   log.append(feed.node);
+}
+
+function pastFeedingPanel(root, change) {
+  const area = panel(root, "past-feed", "Log a missed feeding");
+  const note = element("p", "Use the original time. Leave measurements blank if you didn’t take them.", "secondary");
+  const error = element("span", undefined, "secondary");
+  error.setAttribute("role", "status");
+  const feed = form("past-feed", "Save past feeding", (values, button) => {
+    const entered = amountLabels.filter((name) => values.get(name) !== "");
+    if (entered.length && entered.length !== amountLabels.length) {
+      error.textContent = "Enter all three weights or leave them all blank.";
+      return;
+    }
+    const celsius = values.get("celsius");
+    change("log_past", {
+      at: values.get("at"), ...(entered.length ? {amounts: grams(values)} : {}),
+      ...(celsius === "" ? {} : {celsius: Number(celsius)}),
+    }, button);
+  });
+  feed.node.addEventListener("input", () => { error.textContent = ""; });
+  feed.node.append(field("Feeding date and time", input("datetime-local", "at")), amountsFields(undefined, false),
+    field("Pantry temperature at feeding (°C)", input("number", "celsius", undefined, {min: -50, max: 100, step: 0.1, required: false})),
+    error, feed.submit);
+  area.append(note, feed.node);
+}
+
+function temperaturePanel(root, data, formatDate, change) {
+  const area = panel(root, "manual-temperature", "Log a pantry reading");
+  const reading = form("manual-temperature", "Save reading", (values, button) => change("log_temperature", {
+    at: values.get("at"), celsius: Number(values.get("celsius")),
+  }, button));
+  reading.node.append(field("Reading date and time", input("datetime-local", "at")),
+    field("Temperature (°C)", input("number", "celsius", undefined, {min: -50, max: 100, step: 0.1})), reading.submit);
+  area.append(element("p", "Add a reading you took yourself. Use Home Assistant’s local time.", "secondary"), reading.node);
+  if (data.manual_temperatures?.length) {
+    const list = element("ul", undefined, "entry-list");
+    for (const point of data.manual_temperatures.slice(0, 3)) {
+      list.append(element("li", `${formatDate(point.time)} · ${point.celsius} °C`));
+    }
+    area.append(list);
+  }
 }
 
 function experimentPanel(root, data, change) {
@@ -170,7 +239,7 @@ function experimentPanel(root, data, change) {
 
 function comparisonPanel(root, data, state) {
   const comparison = panel(root, "comparison", "Compare rise, ratio and temperature");
-  comparison.append(element("p", "Grouped by starter:flour:water and pantry temperature at feeding. The counts reflect the rises you rated.", "secondary"));
+  comparison.append(element("p", "Compares measured rise and ratings by starter:flour:water and pantry temperature at feeding.", "secondary"));
   const filter = select("experiment", [
     ["", "All feedings"], ...Object.entries(data.experiments).map(([id, trial]) => [id, trial.name]),
   ], state.comparison ?? "");
@@ -183,13 +252,15 @@ function comparisonPanel(root, data, state) {
       if (filter.value && result.experiment !== filter.value) continue;
       const variant = filter.value ? result.variant : "";
       const key = [result.ratio, result.band, variant].join("|");
-      const row = grouped.get(key) ?? { ...result, variant, good: 0, average: 0, poor: 0 };
+      const row = grouped.get(key) ?? { ...result, variant, good: 0, average: 0, poor: 0, measured: 0, riseTotal: 0 };
       for (const rating of Object.keys(RATINGS)) row[rating] += result[rating];
+      row.measured += result.measured ?? 0;
+      row.riseTotal += result.rise_total_mm ?? 0;
       grouped.set(key, row);
     }
     rows.replaceChildren();
     if (!grouped.size) {
-      rows.append(element("p", "Rate a feeding that has both recorded amounts and a pantry temperature to start the comparison.", "secondary"));
+      rows.append(element("p", "Measure or rate a feeding with recorded amounts and a pantry temperature to start the comparison.", "secondary"));
     }
     for (const row of grouped.values()) {
       const trial = data.experiments[filter.value];
@@ -205,11 +276,12 @@ function comparisonPanel(root, data, state) {
         bar.append(segment);
       }
       const counts = Object.entries(RATINGS).map(([key, label]) => `${label} ${row[key]}`).join(" · ");
-      item.append(bar, element("p", `${total} rated · ${counts}`, "secondary"));
+      if (row.measured) item.append(element("p", `${riseLabel(row.riseTotal / row.measured)} average rise · ${row.measured} measured`, "secondary"));
+      if (total) item.append(bar, element("p", `${total} rated · ${counts}`, "secondary"));
       rows.append(item);
     }
     if (!filter.value && data.comparison.incomplete) {
-      rows.append(element("p", `${data.comparison.incomplete} rated feeds are missing amounts or pantry temperature.`, "secondary"));
+      rows.append(element("p", `${data.comparison.incomplete} feeds with rise data are missing amounts or pantry temperature.`, "secondary"));
     }
   };
   filter.addEventListener("change", render);
@@ -311,9 +383,11 @@ export function renderTools(root, data, formatDate, change, settings, refresh, s
   ]));
   const blocks = root.querySelectorAll("[data-tools]");
   for (const block of blocks) block.replaceChildren();
-  const [feeding, bake, preferences] = blocks;
+  const [temperature, feeding, bake, preferences] = blocks;
+  temperaturePanel(temperature, data, formatDate, change);
   logPanel(feeding, data, change);
   ratePanel(feeding, data, formatDate, change, state);
+  pastFeedingPanel(feeding, change);
   experimentPanel(feeding, data, change);
   comparisonPanel(feeding, data, state);
   bakePanel(bake, data, formatDate, change);
@@ -332,5 +406,6 @@ export function renderTools(root, data, formatDate, change, settings, refresh, s
         control.focus({ preventScroll: true });
       }
     }
+    if (node.dataset.form === "rise") node.dispatchEvent(new Event("input"));
   }
 }

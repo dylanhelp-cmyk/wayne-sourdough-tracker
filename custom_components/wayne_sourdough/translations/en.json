@@ -43,7 +43,7 @@
         "title": "Manage Wayne’s history",
         "description": "Review Wayne’s saved records and Home Assistant’s recorded readings. {message}",
         "menu_options": {
-          "history_category": "Feedings, rise ratings, warnings and plans",
+          "history_category": "Wayne’s saved records",
           "recorded_history": "Temperature readings and recorded activity",
           "settings": "Feeding and notification settings"
         }
@@ -65,7 +65,7 @@
       },
       "confirm_history": {
         "title": "Confirm deletion",
-        "description": "Permanently delete {count} selected record(s) from {category}? Deleting a feeding also removes its rise rating. Deleting an experiment keeps its feedings, with the experiment labels removed.",
+        "description": "Permanently delete {count} selected record(s) from {category}? Deleting a feeding also removes its rise measurements and rating. Deleting an experiment keeps its feedings, with the experiment labels removed.",
         "data": {"confirm": "Permanently delete the selected records"}
       },
       "recorded_history": {

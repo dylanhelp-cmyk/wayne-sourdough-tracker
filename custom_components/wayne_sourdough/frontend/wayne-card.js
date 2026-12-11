@@ -1,6 +1,6 @@
-import { dashboardMarkup, dashboardStyles } from "./wayne-dashboard.js?v=0.4.0";
-import { renderTools, toolsStyles } from "./wayne-tools.js?v=0.4.0";
-import "./wayne-temperature-graph.js?v=0.4.0";
+import { dashboardMarkup, dashboardStyles } from "./wayne-dashboard.js?v=0.5.0";
+import { renderTools, riseLabel, toolsStyles } from "./wayne-tools.js?v=0.5.0";
+import "./wayne-temperature-graph.js?v=0.5.0";
 
 const cardType = "wayne-sourdough-card";
 const defaults = {
@@ -102,7 +102,7 @@ const compact = `
         <div><dt>Last fed</dt><dd class="last-feed"></dd></div>
         <div><dt>Scheduled feed</dt><dd class="next-feed"></dd></div>
         <div><dt>Last feed ratio</dt><dd class="last-ratio"></dd></div>
-        <div><dt>Latest rated rise</dt><dd class="last-rise"></dd></div>
+        <div><dt>Latest rise</dt><dd class="last-rise"></dd></div>
       </dl>
     </div>
   </a>
@@ -266,13 +266,18 @@ class WayneCard extends HTMLElement {
     this._text(".next-feed", dateLabel(status.next_feed, this._hass));
     if (this._compact) {
       this._text(".last-ratio", status.last_ratio ?? "—");
-      this._text(".last-rise", status.last_rise
+      const measuredIsLatest = status.last_measured_rise_mm != null &&
+        (!status.last_rise_feed || status.last_measured_rise_feed >= status.last_rise_feed);
+      this._text(".last-rise", measuredIsLatest ? riseLabel(status.last_measured_rise_mm) : status.last_rise
         ? status.last_rise[0].toUpperCase() + status.last_rise.slice(1) : "—");
       return;
     }
     this._text(".feed-label", fridge && status.feeding !== "on_track" ? "Fridge feed due" : "Next scheduled feed");
     this._dashboard.dataset.dark = String(this._hass.themes?.darkMode === true);
-    if (this._graph) this._graph.hass = this._hass;
+    if (this._graph) {
+      this._graph.manualTemperatures = this._toolsData?.manual_temperatures;
+      this._graph.hass = this._hass;
+    }
     this._text(".range", status.minimum_celsius == null
       ? "—" : `${status.minimum_celsius}–${status.maximum_celsius} °C`);
     this._text(".storage-description", fridge
@@ -294,10 +299,11 @@ class WayneCard extends HTMLElement {
     const button = this._hass.states[this._config.feed_button];
     this._button.disabled = this._logging || !button || button.state === "unavailable";
     const richer = this._toolsData?.feeds;
-    const entries = richer?.map((entry) => {
+    const entries = richer?.slice(0, 30).map((entry) => {
       const measured = entry.amounts?.map((grams) => `${grams} g`).join(" / ");
       const temp = entry.celsius == null ? "" : `${entry.celsius} °C`;
-      return [dateLabel(entry.time, this._hass), entry.ratio, measured, temp, entry.rating]
+      const rise = entry.rise_mm == null ? undefined : `${riseLabel(entry.rise_mm)} rise`;
+      return [dateLabel(entry.time, this._hass), entry.ratio, measured, temp, rise, entry.rating]
         .filter(Boolean).join(" · ");
     }) ?? (status.recent_feedings ?? []).map((entry) => dateLabel(entry, this._hass));
     this._list(".feed-list", entries, "No feedings yet");

@@ -52,6 +52,7 @@ export const dashboardMarkup = `
             <h2>Recent temperature warnings</h2>
             <ul class="warning-list entry-list"></ul>
           </section>
+          <div class="care-tools" data-tools="temperature"></div>
         </div>
       </div>
     </section>

@@ -45,6 +45,27 @@ _WARNING_AFTER = timedelta(hours=1)
 _RETRY_AFTER = timedelta(minutes=5)
 _MAX_FEEDS = 1024
 _MAX_WARNINGS = 100
+_MAX_MANUAL_TEMPERATURES = 1024
+
+
+def _past_time(value: str, now: datetime) -> datetime:
+    """Interpret a past entry in Home Assistant local time and store it in UTC."""
+    try:
+        at = datetime.fromisoformat(value)
+        if at.tzinfo is None:
+            local = at.replace(tzinfo=dt_util.DEFAULT_TIME_ZONE)
+            at = dt_util.as_utc(local)
+            if dt_util.as_local(at).replace(tzinfo=None) != local.replace(tzinfo=None):
+                raise ValueError
+        else:
+            at = dt_util.as_utc(at)
+    except (ValueError, OverflowError) as exc:
+        raise HomeAssistantError(
+            "Choose a valid date and time in Home Assistant's timezone."
+        ) from exc
+    if at > now:
+        raise HomeAssistantError("Choose a time that has already passed.")
+    return at
 
 
 class WayneTracker:
@@ -168,36 +189,61 @@ class WayneTracker:
         amounts: list[int | float] | None = None,
         variant: str = "",
         expected_experiment: str = "",
+        *,
+        at: str | None = None,
+        temperature: float | None = None,
     ) -> None:
         """Save a new feeding before acknowledging the button press."""
         async with self._lock:
             self._require_open()
             now = dt_util.utcnow()
             feeds = self._saved["feeds"]
-            if feeds and now - datetime.fromisoformat(feeds[-1]) < timedelta(
-                seconds=15
+            measured_at = now if at is None else _past_time(at, now)
+            if (
+                at is None
+                and feeds
+                and now - datetime.fromisoformat(feeds[-1]) < timedelta(seconds=15)
             ):
                 return
+            if at is not None:
+                minute = measured_at.replace(second=0, microsecond=0)
+                if any(
+                    datetime.fromisoformat(stamp).replace(second=0, microsecond=0)
+                    == minute
+                    for stamp in feeds
+                ):
+                    raise HomeAssistantError(
+                        "Wayne already has a feeding recorded at that time."
+                    )
             experiment = self._saved.get("active_experiment")
             if variant and (not experiment or experiment != expected_experiment):
                 raise HomeAssistantError(
                     "The active experiment changed. Please try again."
                 )
-            selected = amounts or self._saved.get("preset")
-            timestamp = now.isoformat()
+            selected = (
+                amounts if at is not None else amounts or self._saved.get("preset")
+            )
+            timestamp = measured_at.isoformat()
             details = {
                 "amounts": selected,
                 "ratio": feed_ratio(selected) if selected else None,
-                "celsius": (
+                "celsius": temperature
+                if at is not None
+                else (
                     round(self.temperature, 1)
                     if self.temperature is not None and not self.in_fridge
                     else None
                 ),
-                "mode": "fridge" if self.in_fridge else "pantry",
             }
+            if at is None:
+                details["mode"] = "fridge" if self.in_fridge else "pantry"
             if variant:
                 details.update(experiment=experiment, variant=variant)
-            recent = [*feeds, timestamp][-_MAX_FEEDS:]
+            recent = sorted([*feeds, timestamp])[-_MAX_FEEDS:]
+            if timestamp not in recent:
+                raise HomeAssistantError(
+                    "That date is older than Wayne's retained feeding history."
+                )
             kept = set(recent)
             previous = {
                 key: value
@@ -216,10 +262,13 @@ class WayneTracker:
 
     def _feed_records(self) -> dict[str, dict]:
         details = self._saved.get("feed_details", {})
-        return {
-            stamp: {"time": stamp, **details.get(stamp, {})}
-            for stamp in reversed(self._saved["feeds"])
-        }
+        records = {}
+        for stamp in reversed(self._saved["feeds"]):
+            record = {"time": stamp, **details.get(stamp, {})}
+            if (finish := record.get("height_finish_mm")) is not None:
+                record["rise_mm"] = round(finish - record["height_start_mm"], 1)
+            records[stamp] = record
+        return records
 
     @callback
     def dashboard_data(self) -> dict:
@@ -227,7 +276,10 @@ class WayneTracker:
         preset = self._saved.get("preset")
         records = list(self._feed_records().values())
         return {
-            "feeds": records[:30],
+            "feeds": records,
+            "manual_temperatures": list(
+                self.history_records("manual_temperatures").values()
+            ),
             "comparison": compare_rises(records),
             "preset": preset,
             "preset_ratio": feed_ratio(preset) if preset else None,
@@ -247,6 +299,18 @@ class WayneTracker:
                 stamp: record
                 for stamp, record in self._feed_records().items()
                 if record.get("rating")
+            }
+        if kind == "measurements":
+            return {
+                stamp: record
+                for stamp, record in self._feed_records().items()
+                if "height_start_mm" in record
+            }
+        if kind == "manual_temperatures":
+            temperatures = self._saved.get("manual_temperatures", {})
+            return {
+                stamp: {"time": stamp, "celsius": temperatures[stamp]}
+                for stamp in sorted(temperatures, reverse=True)
             }
         if kind == "warnings":
             return {entry["time"]: entry for entry in reversed(self._saved["warnings"])}
@@ -285,15 +349,28 @@ class WayneTracker:
                         if stamp not in selected
                     },
                 }
-            elif kind == "ratings":
+            elif kind in ("ratings", "measurements"):
+                remove = (
+                    ("rating",)
+                    if kind == "ratings"
+                    else ("height_start_mm", "height_finish_mm")
+                )
                 remaining = dict(details)
                 for stamp in selected:
                     remaining[stamp] = {
                         key: val
                         for key, val in details[stamp].items()
-                        if key != "rating"
+                        if key not in remove
                     }
                 changes = {"feed_details": remaining}
+            elif kind == "manual_temperatures":
+                changes = {
+                    "manual_temperatures": {
+                        stamp: value
+                        for stamp, value in self._saved[kind].items()
+                        if stamp not in selected
+                    }
+                }
             elif kind == "warnings":
                 changes = {
                     "warnings": [
@@ -333,16 +410,36 @@ class WayneTracker:
             self._require_open()
             now = dt_util.utcnow()
             changes = {}
-            if action == "rate":
+            if action in ("rate", "measure_rise"):
                 stamp = data["feed"]
                 if stamp not in self._saved["feeds"]:
                     raise HomeAssistantError(
                         "That feed is no longer in Wayne’s history."
                     )
                 details = self._saved.get("feed_details", {})
+                updated = dict(details.get(stamp, {}))
+                if action == "rate":
+                    updated["rating"] = data["rating"]
+                else:
+                    updated["height_start_mm"] = data["height_start_mm"]
+                    updated["height_finish_mm"] = data.get("height_finish_mm")
                 changes["feed_details"] = {
                     **details,
-                    stamp: {**details.get(stamp, {}), "rating": data["rating"]},
+                    stamp: updated,
+                }
+            elif action == "log_temperature":
+                stamp = _past_time(data["at"], now).isoformat()
+                temperatures = {
+                    **self._saved.get("manual_temperatures", {}),
+                    stamp: data["celsius"],
+                }
+                retained = sorted(temperatures)[-_MAX_MANUAL_TEMPERATURES:]
+                if stamp not in retained:
+                    raise HomeAssistantError(
+                        "That date is older than Wayne's retained temperature notes."
+                    )
+                changes["manual_temperatures"] = {
+                    key: temperatures[key] for key in retained
                 }
             elif action == "preset":
                 changes["preset"] = data.get("amounts")
@@ -599,6 +696,14 @@ class WayneTracker:
             ),
             None,
         )
+        measured = next(
+            (
+                (stamp, details[stamp])
+                for stamp in reversed(feeds)
+                if details.get(stamp, {}).get("height_finish_mm") is not None
+            ),
+            None,
+        )
         self.status = {
             "feeding": schedule.state,
             "temperature": "fridge_pause" if self.in_fridge else self.temperature_state,
@@ -614,6 +719,12 @@ class WayneTracker:
             "last_ratio": latest.get("ratio"),
             "last_rise": latest_rating[1] if latest_rating else None,
             "last_rise_feed": latest_rating[0] if latest_rating else None,
+            "last_measured_rise_feed": measured[0] if measured else None,
+            "last_measured_rise_mm": round(
+                measured[1]["height_finish_mm"] - measured[1]["height_start_mm"], 1
+            )
+            if measured
+            else None,
             "dashboard_revision": self._saved.get("dashboard_revision", 0),
             "config_revision": self._config_revision,
             "has_bake_plan": bool(self._saved.get("plan")),

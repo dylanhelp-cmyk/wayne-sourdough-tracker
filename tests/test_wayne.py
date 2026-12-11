@@ -354,6 +354,8 @@ async def test_rise_experiments_and_legacy_feeds(
                 "good": 1,
                 "average": 0,
                 "poor": 0,
+                "measured": 0,
+                "rise_total_mm": 0,
             }
         ],
         "incomplete": 1,
@@ -363,6 +365,89 @@ async def test_rise_experiments_and_legacy_feeds(
     assert (await _dashboard_command(client, "dashboard"))["comparison"] == after[
         "comparison"
     ]
+    await client.close()
+
+
+async def test_backdated_feeds_and_measurements(hass, hass_ws_client, freezer):
+    """Backfill actual times and calculate rise without changing the live sensor."""
+    client = await hass_ws_client()
+    started = _local_datetime(8)
+    freezer.move_to(started)
+    hass.states.async_set(_PANTRY, "77", _TEMP_ATTRIBUTES)
+    entry = await _setup(hass, temperature_sensor=_PANTRY, daily_feed_time="18:00:00")
+
+    async def change(action, **data):
+        return await _dashboard_command(client, "change", action=action, data=data)
+
+    await change("preset", amounts=[15, 30, 30])
+    await hass.services.async_call(
+        "button",
+        "press",
+        {"entity_id": _entity(hass, entry, "button", "log_feeding")},
+        blocking=True,
+    )
+    earlier = started - timedelta(hours=1, days=1)
+    local = (
+        earlier.astimezone(dt_util.DEFAULT_TIME_ZONE)
+        .replace(tzinfo=None)
+        .isoformat(timespec="minutes")
+    )
+    await change("log_past", at=local, amounts=[10, 20, 20], celsius=24.5)
+    await change("log_past", at=(earlier - timedelta(days=1)).isoformat())
+    for invalid_at in (local, (started + timedelta(hours=1)).isoformat()):
+        await client.send_json_auto_id(
+            {
+                "type": f"{DOMAIN}/change",
+                "action": "log_past",
+                "data": {"at": invalid_at},
+            }
+        )
+        assert not (await client.receive_json())["success"]
+
+    feed = earlier.isoformat()
+    await change("measure_rise", feed=feed, height_start_mm=25)
+    pending = (await _dashboard_command(client, "dashboard"))["feeds"][1]
+    assert pending["height_start_mm"] == 25 and "rise_mm" not in pending
+    await change("measure_rise", feed=feed, height_start_mm=25, height_finish_mm=67.5)
+    await change("rate", feed=feed, rating="good")
+    await change("log_temperature", at=local, celsius=35.1)
+
+    data = await _dashboard_command(client, "dashboard")
+    assert data["feeds"][0]["time"] == started.isoformat()
+    assert data["feeds"][1]["rise_mm"] == 42.5
+    assert data["feeds"][1]["rating"] == "good"
+    assert data["feeds"][2]["amounts"] is None and data["feeds"][2]["celsius"] is None
+    assert data["manual_temperatures"] == [{"time": feed, "celsius": 35.1}]
+    row = data["comparison"]["groups"][0]
+    assert (
+        row["ratio"],
+        row["band"],
+        row["good"],
+        row["measured"],
+        row["rise_total_mm"],
+    ) == ("1:2:2", 24, 1, 1, 42.5)
+    status = hass.states.get(_entity(hass, entry, "sensor", "status"))
+    assert status.attributes["last_feed"] == started.isoformat()
+    assert status.attributes["last_measured_rise_mm"] == 42.5
+    assert status.attributes["temperature"] == "in_range"
+    assert status.attributes["recent_warnings"] == []
+
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    tracker = entry.runtime_data
+    assert tracker.history_records("measurements")[feed]["rise_mm"] == 42.5
+    assert tracker.history_records("manual_temperatures")[feed]["celsius"] == 35.1
+    await tracker.async_delete_history(
+        "measurements", tracker.history_records("measurements")
+    )
+    await tracker.async_delete_history(
+        "manual_temperatures", tracker.history_records("manual_temperatures")
+    )
+    updated = await _dashboard_command(client, "dashboard")
+    assert "height_start_mm" not in updated["feeds"][1]
+    assert (
+        updated["feeds"][1]["rating"] == "good" and updated["manual_temperatures"] == []
+    )
     await client.close()
 
 
